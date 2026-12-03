@@ -3,20 +3,21 @@ import {Brand,Dialog,Icon} from './ui';
 import {roleNames} from './api';
 
 const sections=[
-  ['orders','Заказы'],['routes','Маршруты'],['atlas','Карта рейсов'],['customers','Клиенты'],['report','Отчёты'],['catalog','Каталог']
+  ['shift','Смена'],['orders','Заказы'],['routes','Маршруты'],['atlas','Карта рейсов'],['customers','Клиенты'],['report','Отчёты'],['catalog','Каталог']
 ];
-export const titles={orders:'Заказы на день',routes:'Маршруты доставки',atlas:'Карта рейсов',report:'Отчёт за день',catalog:'Каталог воды',customers:'Клиенты'};
+export const titles={shift:'Смена',orders:'Заказы на день',routes:'Маршруты доставки',atlas:'Карта рейсов',report:'Отчёт за день',catalog:'Каталог воды',customers:'Клиенты'};
 
 function workspaceSections(role){
   return sections.filter(([id])=>{
-    if(role==='driver')return id==='orders'||id==='atlas';
+    if(role==='driver')return ['shift','orders','atlas'].includes(id);
+    if(id==='shift')return false;
     if(id==='report')return role==='manager';
     return true;
   });
 }
 
 function mobileSections(role){
-  const main=['orders','routes','atlas'];
+  const main=['shift','orders','routes','atlas'];
   const visible=workspaceSections(role);
   return {main:visible.filter(([id])=>main.includes(id)).sort((a,b)=>main.indexOf(a[0])-main.indexOf(b[0])),
     extra:visible.filter(([id])=>!main.includes(id))};

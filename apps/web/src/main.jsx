@@ -4,6 +4,7 @@ import {isAndroidOffice,request} from './api';
 import {Brand,Icon} from './ui';
 import {Journal,NewOrder,OrderDetail} from './Orders';
 import {Dispatch} from './Dispatch';
+import {DriverShift} from './DriverShift';
 import {Reports} from './Reports';
 import {Resources} from './Resources';
 import {PasswordDialog} from './PasswordDialog';
@@ -17,6 +18,7 @@ import {Login,TeamOnboarding} from './Access';
 import './styles.css';
 import './workspace.css';
 import './teams.css';
+import './driver.css';
 
 const RouteAtlas=React.lazy(()=>import('./RouteAtlas').then(module=>({default:module.RouteAtlas})));
 
@@ -31,7 +33,8 @@ function workspaceLocation(role){
   const params=new URLSearchParams(location.search);
   const view=params.get('view');
   const valid=Object.hasOwn(titles,view)&&!(view==='report'&&role!=='manager')&&
-    (role!=='driver'||view==='orders'||view==='atlas');
+    (view!=='shift'||role==='driver')&&
+    (role!=='driver'||['shift','orders','atlas'].includes(view));
   return {tab:valid?view:'orders',demo:view==='atlas'&&params.get('example')==='1'};
 }
 
@@ -59,6 +62,10 @@ function Workspace({session,exit,theme,toggle}) {
   const administrator=user.role==='manager';
   const canPlan=editable;
   const latestDate=useRef(date);latestDate.current=date;
+  async function reloadDriverDay(){
+    const data=await get('/day?date='+date+'&include_customers=false');
+    if(latestDate.current===date) setSnapshot({date,data,updatedAt:new Date()});
+  }
   useEffect(()=>{
     const controller=new AbortController();
     get('/config',controller.signal).then(c=>{if(!controller.signal.aborted){setConfig(c);setDate(d=>d||c.today);setConfigError('');}})
@@ -132,6 +139,9 @@ function Workspace({session,exit,theme,toggle}) {
     <p className="notice">Чтобы принять первый заказ, <button className="link-button" onClick={()=>navigate('catalog')}>добавьте бренд воды в каталог</button>.</p>}
   {!day&&!error&&<p role="status">Загружаем данные дня…</p>}
   {day&&tab==='orders'&&<Journal day={day} onOpen={id=>setDialog({kind:'order',id})} onRoutes={()=>navigate(user.role==='driver'?'atlas':'routes')}/>}
+  {day&&config&&tab==='shift'&&user.role==='driver'&&<DriverShift key={date} day={day} date={date}
+    config={config} send={send} reload={reloadDriverDay} onMap={()=>navigate('atlas')}
+    onOpen={id=>setDialog({kind:'order',id})}/>}
   {day&&tab==='customers'&&editable&&<Customers get={get} onRepeat={previous=>setDialog({kind:'new',previous})}/>}
   {day&&tab==='routes'&&<Dispatch key={date} day={day} date={date} config={config} canPlan={canPlan} get={get} send={send} refresh={refresh} onOpen={id=>setDialog({kind:'order',id})}/>}
   {day&&tab==='atlas'&&<React.Suspense fallback={<p role="status">Открываем карту рейсов…</p>}><RouteAtlas key={date+':'+demo} day={day} date={date} config={config} get={get} demo={demo} setDemo={next=>navigate('atlas',next)} onOpen={id=>setDialog({kind:'order',id})}/></React.Suspense>}

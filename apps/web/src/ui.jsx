@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef } from 'react';
 
 const symbols = {
+  shift: <><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 4V2m6 2V2M5 8h14m-10 5 2 2 4-4"/></>,
   orders: <><path d="M7 4h12v16H5V6h2M9 3h6v4H9z"/><path d="M9 11h6m-6 4h5"/></>,
   routes: <><circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 6h7a4 4 0 0 1 0 8H9a2 2 0 0 0 0 4h7"/></>,
   report: <><path d="M3 4v16h18M8 16v-5m5 5V6m5 10v-8"/></>,

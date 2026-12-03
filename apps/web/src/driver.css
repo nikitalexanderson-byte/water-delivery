@@ -1,0 +1,17 @@
+.driver-work { display:grid; gap:14px; }
+.driver-panel { padding:18px; }
+.driver-panel h2 { margin:0; font-size:1.14rem; }
+.driver-panel .trip-head small { color:var(--sub); }
+.driver-panel > .actions,.driver-panel > .field { margin-top:12px; }
+.driver-stops { list-style:none; padding:0; margin:10px 0 0; }
+.driver-stops li { border-top:1px solid var(--line); padding:13px 0; }
+.driver-stops li:last-child { padding-bottom:0; }
+.driver-stops p { margin:5px 0 0; }
+.driver-stop-head { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
+.driver-stop-head .link-button { white-space:normal; text-align:left; }
+.driver-stops .actions { margin-top:10px; }
+.driver-panel .table-scroll { margin-top:10px; }
+@media (max-width:600px) {
+  .driver-panel { padding:14px; }
+  .driver-stop-head { flex-wrap:wrap; gap:5px; }
+}
