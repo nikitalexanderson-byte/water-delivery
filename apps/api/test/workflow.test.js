@@ -214,34 +214,6 @@ test('Срочный заказ использует фактический за
   }finally{now=initial;}
 });
 
-test('Лимит машины 518 запрещает 131 бутыль и разрешает добавить 30 из загрузки 130 при плане 100',async()=>{
-  const initial=now;
-  now=new Date(localTime('08:00').getTime()+89*86400000);
-  const {today:date}=calendar(config,now);
-  try{
-    const vehicle=await post('manager','/vehicles',{name:'Учебная ГАЗель 518',capacity_kg:3200,extra_kg:0,length_mm:4200,
-      body_height_mm:2200,total_height_mm:2600});
-    const shift=await post('dispatcher','/shifts',{date,driver_id:accounts.driver1.user.id,vehicle_id:vehicle.id,start_min:480,end_min:1200});
-    await post('driver1','/shifts/'+shift.id+'/confirm',{});
-    const regular={...details(date),window_start:480,window_end:1100,new_shells:0};
-    const old=await post('operator','/orders',{...regular,water:100});
-    await post('dispatcher','/plan',{date,order_id:old.id,shift_id:shift.id});
-    const trip=(await day('driver1',date)).trips[0];
-    const limit=load_limit_bottles=>http('PATCH','/vehicles/'+vehicle.id,'manager',
-      {total_height_mm:2600,extra_kg:0,load_limit_bottles});
-    assert.equal((await limit(90)).status,409);
-    await success(limit(130));
-    assert.equal((await day('driver1',date)).shifts[0].load_limit_bottles,130);
-    assert.equal((await http('POST','/trips/'+trip.id+'/start','driver1',{actual_start:480,water:131},randomUUID())).status,409);
-    await post('driver1','/trips/'+trip.id+'/start',{actual_start:480,water:130});
-    const created=await post('operator','/orders',{...regular,water:30,window_start:650,window_end:1100,
-      can_deliver_today:true,auto_plan_today:true});
-    assert.equal(created.same_day.trip_number,1);
-    const stock=(await day('driver1',date)).trips[0].stock_items[0];
-    assert.deepEqual([stock.water_left,stock.reserved_water],[130,130]);
-  }finally{now=initial;}
-});
-
 test('Срочное назначение сохраняет факты рейса и атомарно конкурирует с продажей последней свободной бутыли',async()=>{
   const initial=now;
   now=new Date(localTime('12:00').getTime()+60*86400000);
@@ -976,4 +948,32 @@ test('Телефонный справочник и история по дата�
     assert.equal((await http('GET',endpoint,'driver1')).status,403);
     assert.equal((await http('GET',endpoint)).status,401);
   }
+});
+
+test('Лимит машины 518 запрещает 131 бутыль и разрешает добавить 30 из загрузки 130 при плане 100',async()=>{
+  const initial=now;
+  now=new Date(localTime('08:00').getTime()+89*86400000);
+  const {today:date}=calendar(config,now);
+  try{
+    const vehicle=await post('manager','/vehicles',{name:'Учебная ГАЗель 518',capacity_kg:3200,extra_kg:0,length_mm:4200,
+      body_height_mm:2200,total_height_mm:2600});
+    const shift=await post('dispatcher','/shifts',{date,driver_id:accounts.driver1.user.id,vehicle_id:vehicle.id,start_min:480,end_min:1200});
+    await post('driver1','/shifts/'+shift.id+'/confirm',{});
+    const regular={...details(date),window_start:480,window_end:1100,new_shells:0};
+    const old=await post('operator','/orders',{...regular,water:100});
+    await post('dispatcher','/plan',{date,order_id:old.id,shift_id:shift.id});
+    const trip=(await day('driver1',date)).trips[0];
+    const limit=load_limit_bottles=>http('PATCH','/vehicles/'+vehicle.id,'manager',
+      {total_height_mm:2600,extra_kg:0,load_limit_bottles});
+    assert.equal((await limit(90)).status,409);
+    await success(limit(130));
+    assert.equal((await day('driver1',date)).shifts[0].load_limit_bottles,130);
+    assert.equal((await http('POST','/trips/'+trip.id+'/start','driver1',{actual_start:480,water:131},randomUUID())).status,409);
+    await post('driver1','/trips/'+trip.id+'/start',{actual_start:480,water:130});
+    const created=await post('operator','/orders',{...regular,water:30,window_start:650,window_end:1100,
+      can_deliver_today:true,auto_plan_today:true});
+    assert.equal(created.same_day.trip_number,1);
+    const stock=(await day('driver1',date)).trips[0].stock_items[0];
+    assert.deepEqual([stock.water_left,stock.reserved_water],[130,130]);
+  }finally{now=initial;}
 });
