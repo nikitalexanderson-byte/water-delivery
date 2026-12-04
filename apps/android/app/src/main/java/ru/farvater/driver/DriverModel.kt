@@ -255,7 +255,10 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val oldDay = day
-        if (announceChanges && oldDay != null && updatedDay.shift?.published == true &&
+        val newOrderUpdate = updatedDay.orderUpdates.firstOrNull { it !in oldDay?.orderUpdates.orEmpty() }
+        if (newOrderUpdate != null) {
+            reminders.routeChanged(selected, newOrderUpdate.orderId)
+        } else if (announceChanges && oldDay != null && updatedDay.shift?.published == true &&
             oldDay.stops != updatedDay.stops) {
             message = "Маршрут обновлён. Проверьте список точек."
             reminders.routeChanged(selected)
@@ -268,6 +271,11 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
         offline = false
     }
     fun refresh(chosen: String? = null) = action { update(chosen) }
+
+    fun readOrderUpdate(update: OrderUpdate) = action {
+        api.call("orders/${update.orderId}/read-update", token, json("version" to update.version))
+        this.update(announceChanges = false)
+    }
 
     fun dismissMessage() { message = ""; failed = false }
 

@@ -289,6 +289,11 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
   action('/orders',office,v.order,(tx,u,b)=>createOrder(tx,u,b,config,clock()));
   action('/orders/:id/bring-forward',office,v.version,(tx,u,b,r)=>bringForward(tx,u,idOf(r),b,teamConfig(u),clock()));
   action('/orders/:id',office,v.orderEdit,(tx,u,b,r)=>changeOrder(tx,u,idOf(r),b,'edit',teamConfig(u),clock()),{method:'patch'});
+  action('/orders/:id/read-update',drivers,v.version,async(tx,u,b,r)=>{
+    await tx.query('DELETE FROM driver_order_updates WHERE driver_id=$1 AND order_id=$2 AND team_id=$3 AND version=$4',
+      [u.id,idOf(r),u.team_id,b.version]);
+    return {ok:true};
+  });
   action('/products',administrators,v.product,createProduct);
   action('/products/:id',administrators,v.product.partial(),(tx,u,b,r)=>editProduct(tx,u,idOf(r),b),{method:'patch'});
   action('/accounts',administrators,v.account,async(tx,u,b)=>{

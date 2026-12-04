@@ -338,6 +338,16 @@ private fun DriverWorkspace(model: DriverModel) {
                         Feedback("Нет связи. Показана последняя загруженная смена.", true)
                     if (model.message.isNotBlank() && (!model.offline || !model.failed))
                         Feedback(model.message, model.failed)
+                    day?.orderUpdates?.forEach { update ->
+                        CardBlock {
+                            Heading("Оператор изменил заказ №${update.orderId}")
+                            if (day.stops.any { it.id == update.orderId })
+                                TextButton(onClick = { detail = update.orderId }) { Text("Открыть заказ") }
+                            TextButton(onClick = { model.readOrderUpdate(update) }, enabled = !locked) {
+                                Text("Отметить прочитанным")
+                            }
+                        }
+                    }
                     when {
                         stop != null -> PointView(stop, day, next, locked, ::open) {
                             model.write("orders/${stop.id}/arrive", json("version" to stop.version), "Прибытие отмечено.")

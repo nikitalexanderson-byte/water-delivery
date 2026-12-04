@@ -6,6 +6,9 @@ import {calendar} from './config.js';
 import {planOrders,shiftSchedule} from './routing.js';
 import {orderLines,saveLines} from './products.js';
 import {currentLocations} from './tracking.js';
+import {tripStock} from './stock-items.js';
+
+const scheduleFields=new Set(['window_start','window_end','water','floor','lift','checkpoint','parking_minutes','has_cart','height_limit_mm']);
 
 function consentDate(data,config,now){
   if(!data.can_deliver_today)return null;
@@ -186,29 +189,60 @@ async function editOrder(tx,user,order,data,config,now){
     return {id:order.id,total:order.total,version:order.version,status:order.status,released_assignment:false,changed:false};
   }
   if(basketChanged){
+    if(basket.water!==order.water)changed.push('water');
     Object.assign(fields,{water:basket.water,water_subtotal:basket.water_subtotal,water_price:basket.water_price});
     await tx.query('DELETE FROM order_items WHERE order_id=$1',[order.id]);
     await saveLines(tx,order.id,basket.lines);
     changed.push('items');
   }
+  const keepAssignment=data.keep_assignment&&order.trip_id!==null;
+  if(keepAssignment){
+    ensure(fields.date===order.date,'Для другой даты используйте «Перенести заказ».');
+    ensure(fields.address_verified,'Подтвердите адрес доставки перед сохранением.');
+    if(order.trip_status==='active'&&changed.includes('height_limit_mm')&&fields.height_limit_mm!=null){
+      ensure(order.total_height_mm!=null&&order.total_height_mm<=fields.height_limit_mm,
+        'Машина не проходит проверку ограничения по высоте.');
+    }
+    if(order.trip_status==='active'&&basketChanged){
+      for(const item of await tripStock(tx,[order.trip_id])){
+        ensure(item.reserved_water<=item.water_left,'Недостаточно воды на борту: '+item.name);
+      }
+    }
+  }
   // Ключи fields заданы выше. Значения из формы всегда передаются параметрами.
   const assignments=Object.keys(fields).map((field,i)=>field+'=$'+(i+2));
-  const updated=await one(tx,`UPDATE orders SET ${assignments.join(',')},version=version+1,status='pending',
-    reason=NULL,trip_id=NULL,position=NULL,eta=NULL WHERE id=$1 RETURNING id,total,version,status`,[order.id,...Object.values(fields)]);
-  if(order.trip_id) await rebuildAfterRemoval(tx,order.shift_id,order.trip_id,config,now);
+  const routeFields=keepAssignment?(changed.includes('address')?',arrived_at=NULL':''):
+    ",status='pending',reason=NULL,trip_id=NULL,position=NULL,eta=NULL";
+  let updated=await one(tx,`UPDATE orders SET ${assignments.join(',')},version=version+1${routeFields}
+    WHERE id=$1 RETURNING id,total,version,status`,[order.id,...Object.values(fields)]);
+  if(keepAssignment&&changed.some(key=>scheduleFields.has(key))){
+    await refreshShiftPlan(tx,order.shift_id,config,now,true,order.trip_status==='active');
+    updated=await one(tx,'SELECT id,total,version,status FROM orders WHERE id=$1',[order.id]);
+  }else if(!keepAssignment&&order.trip_id){
+    await rebuildAfterRemoval(tx,order.shift_id,order.trip_id,config,now);
+  }
+  if(order.driver_id){
+    await tx.query(`INSERT INTO driver_order_updates(driver_id,order_id,team_id,date,version) VALUES($1,$2,$3,$4,$5)
+      ON CONFLICT(driver_id,order_id) DO UPDATE SET team_id=excluded.team_id,date=excluded.date,version=excluded.version,updated_at=now()`,
+      [order.driver_id,order.id,user.team_id,order.date,updated.version]);
+  }
   await audit(tx,user,'order.edited',order.id,{changed,previous_version:order.version,previous_trip_id:order.trip_id,
     previous_total:order.total,total:updated.total});
-  return {...updated,released_assignment:order.trip_id!==null,changed:true};
+  return {...updated,released_assignment:order.trip_id!==null&&!keepAssignment,changed:true};
 }
 
 export async function changeOrder(tx,user,id,input,action,config,now){
-  const order=await one(tx,`SELECT o.*,o.date::text AS date,o.early_delivery_date::text AS early_delivery_date,t.shift_id,t.status AS trip_status
+  const order=await one(tx,`SELECT o.*,o.date::text AS date,o.early_delivery_date::text AS early_delivery_date,
+    t.shift_id,t.status AS trip_status,s.driver_id,v.total_height_mm
     FROM orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN trips t ON t.id=o.trip_id
+    LEFT JOIN shifts s ON s.id=t.shift_id LEFT JOIN vehicles v ON v.id=s.vehicle_id
     WHERE o.id=$1 AND c.team_id=$2`,[id,user.team_id]);
   ensure(order,'Заказ не найден',404);
   ensure(order.version===input.version,'Заказ уже изменился. Обновите список');
   if(order.status==='failed' && action==='reschedule') return rescheduleFailed(tx,user,order,input);
-  const inFlight=order.trip_status==='active'&&['manager','operator'].includes(user.role)&&['cancel','reschedule'].includes(action);
+  const activeEdit=action==='edit'&&input.keep_assignment;
+  const inFlight=order.trip_status==='active'&&['manager','operator'].includes(user.role)&&
+    (activeEdit||['cancel','reschedule'].includes(action));
   ensure(['assigned','pending'].includes(order.status)&&(!order.trip_status||order.trip_status==='planned'||inFlight),
     'Изменение невозможно после выезда или завершения');
   if(action==='edit') return editOrder(tx,user,order,input,config,now);

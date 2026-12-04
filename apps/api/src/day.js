@@ -58,9 +58,11 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
     WHERE c.team_id=$3 AND o.date>$1 AND o.early_delivery_date=$1 AND o.can_deliver_today
     AND o.status='pending' AND o.origin='office' AND o.address_verified AND o.window_end>$2
     ORDER BY o.date,o.window_end,o.id`,[today,minute,user.team_id]):[];
+  const updates=own&&published?await rows(tx,`SELECT order_id,version,updated_at FROM driver_order_updates
+    WHERE driver_id=$1 AND team_id=$2 AND date=$3 ORDER BY updated_at DESC,order_id`,[own,user.team_id,date]):[];
   return {shifts:shifts.map(s=>({...s,published})),orders:orders.map(o=>({...o,items:byOrder.get(o.id)??[]})),
     trips:trips.map(t=>({...t,stock_items:byTrip.get(t.id)??[]})),reports,customers,products,early_orders:earlyOrders,
-    smart_routing_enabled:Boolean(smartRouting?.smart_routing_enabled)};
+    order_updates:updates,smart_routing_enabled:Boolean(smartRouting?.smart_routing_enabled)};
 }
 
 export async function audit(tx,user,event,id,details={}){

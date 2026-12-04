@@ -63,7 +63,10 @@ internal data class Report(
     val matched: Boolean, val expected: Counts, val actual: Counts, val difference: Counts,
     val earnings: Long, val unpaid: Long, val stock: List<StockReport>
 )
-internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: List<Stop>, val report: Report?, val products: List<Product>) {
+internal data class OrderUpdate(val orderId: Int, val version: Int)
+
+internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: List<Stop>, val report: Report?,
+    val products: List<Product>, val orderUpdates: List<OrderUpdate> = emptyList()) {
     fun sales(trip: Trip): List<SaleOption> {
         val reserved = stops.filter { it.tripId == trip.id && it.status == "assigned" }.flatMap { it.items }
         return saleOptions(products, trip.stock, reserved)
@@ -114,7 +117,10 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
             val products = data.optJSONArray("products")?.mapObjects {
                 Product(it.getInt("id"), it.getString("name"), it.getLong("water_price"))
             }.orEmpty().sortedBy { it.id }
-            return Day(shift, trips, stops, report, products)
+            val updates = data.optJSONArray("order_updates")?.mapObjects {
+                OrderUpdate(it.getInt("order_id"), it.getInt("version"))
+            }.orEmpty()
+            return Day(shift, trips, stops, report, products, updates)
         }
     }
 }

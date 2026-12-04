@@ -39,7 +39,7 @@ export const order=z.object({customer_id:id.optional(), name:text.optional(),pho
   .refine(x=>x.customer_id || (x.name && x.phone && x.address),'Укажите имя, телефон и адрес клиента')
   .refine(x=>x.payment_method!=='bank'||x.company,'Для безнала укажите компанию')
   .refine(x=>x.items || (x.water!=null && x.water_price!=null),'Укажите состав заказа и цену');
-export const orderEdit=order.safeExtend({version:id,customer_id:id});
+export const orderEdit=order.safeExtend({version:id,customer_id:id,keep_assignment:z.boolean().optional()});
 export const plan=z.object({date,order_id:id.optional(),shift_id:id.optional(),version:id.optional(),
   suggested_trip:z.number().int().min(1).max(2).optional()})
   .refine(x=>Boolean(x.order_id)===Boolean(x.shift_id),'Для ручного назначения выберите заказ и смену')

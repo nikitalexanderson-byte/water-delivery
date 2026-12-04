@@ -366,7 +366,7 @@ internal fun PointView(
         ) {
             Symbol(Mark.Plus)
             Spacer(Modifier.width(6.dp))
-            Text("Заказ на месте этому клиенту")
+            Text("Продажа этому клиенту")
         }
 }
 
@@ -377,7 +377,7 @@ private fun NewSaleAction(day: Day, trip: Trip, locked: Boolean, click: () -> Un
         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
         Symbol(Mark.Plus)
         Spacer(Modifier.width(8.dp))
-        Text("Заказ на месте")
+        Text("Продажа на месте")
     }
     if (!available) Muted("Вся вода зарезервирована для точек маршрута.")
 }

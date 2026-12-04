@@ -9,7 +9,8 @@ function fieldChange(update, key, checkbox = false) {
   return e => update(key, checkbox ? e.target.checked : e.target.value);
 }
 
-export function NewOrder({ date, get, products, config, send, close, saved, previous, editing=false }) {
+export function NewOrder({ date, get, products, config, send, close, saved, previous, editing=false, locate=false }) {
+  const assigned=editing&&previous.status==='assigned';
   const [lines,setLines]=useState(()=>initialBasket(products,previous,config.water_price));
   const [form, setForm] = useState(()=>({
     customer:'new', name:'', phone:'', address:'', date, start:'09:00', end:'18:00',
@@ -31,7 +32,7 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
     }:{})
   }));
   const [error,setError]=useState('');
-  const [mapOpen,setMapOpen]=useState(false);
+  const [mapOpen,setMapOpen]=useState(locate);
   const [busy,setBusy]=useState(false);
   const lastAttempt=useRef(null);
   const update=(key,v)=>setForm(f=>({...f,[key]:v}));
@@ -69,18 +70,18 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
         access_instructions:form.access_instructions.trim(),paid_entry:form.paid_entry,
         latitude:form.latitude===''?null:Number(form.latitude),longitude:form.longitude===''?null:Number(form.longitude),
         ...(form.floor!==''?{floor:Number(form.floor)}:{}), height_limit_mm:form.height!==''?Math.round(Number(form.height)*1000):null,
-        ...(editing?{version:previous.version}:{}),
+        ...(editing?{version:previous.version,keep_assignment:assigned}:{}),
       };
       const signature=JSON.stringify(payload);
       if(lastAttempt.current?.signature!==signature)lastAttempt.current={signature,key:crypto.randomUUID()};
       const order=await send(editing?'/orders/'+previous.id:'/orders',payload,editing?'PATCH':'POST',lastAttempt.current.key);
       let note='Заказ №' + order.id + ' добавлен в очередь.';
-      if(editing)note=order.released_assignment?'Заказ изменён и снят с рейса. Распределите его заново.':order.changed?'Изменения заказа сохранены.':'Данные заказа не изменились.';
+      if(editing)note=order.changed?(assigned?'Заказ изменён. Экспедитору отправлено уведомление.':'Изменения заказа сохранены.'):'Данные заказа не изменились.';
       saved(form.date,note);
     } catch(err) { setError(err.message); } finally {setBusy(false);}
   }
   return <Dialog className="order-editor" title={editing?'Редактирование заказа №'+previous.id:'Новый заказ'} close={()=>{if(!busy) close();}}>
-    <form onSubmit={submit}>{editing&&previous.status==='assigned'&&<p className="notice editor-warning">После изменения заказ вернётся в очередь. Назначьте его на рейс заново.</p>}
+    <form onSubmit={submit}>{assigned&&<p className="notice editor-warning">Заказ останется в рейсе. Экспедитор получит уведомление об изменении.</p>}
     <div className="form-body editor-grid"><div>
       <fieldset><legend>Клиент и адрес</legend><div className="form-grid">
         <CustomerPicker get={get} selected={form.customer==='new'?null:{name:form.name,phone:form.phone}} onChoose={chooseCustomer} allowNew={!editing}/>
@@ -91,9 +92,10 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
         {config.geocoder_enabled!==false&&<label className="check wide"><input type="checkbox" checked={form.automatic} onChange={e=>{update('automatic',e.target.checked);setMapOpen(false);}}/>Автоопределение адреса</label>}
         <div className="wide"><button type="button" aria-expanded={mapOpen} onClick={()=>setMapOpen(v=>!v)}><Icon name="pin"/>{form.latitude!==''?'Уточнить точку на карте':'Выбрать точку на карте'}</button>
           {mapOpen&&<AddressMap config={config} automatic={form.automatic} address={form.address} get={get} latitude={form.latitude} longitude={form.longitude} close={()=>setMapOpen(false)} save={p=>{
-            setForm(f=>({...f,latitude:Number(p.lat.toFixed(6)),longitude:Number(p.lon.toFixed(6)),address:p.label||f.address.trim(),verified:false}));setMapOpen(false);
+            setForm(f=>({...f,latitude:Number(p.lat.toFixed(6)),longitude:Number(p.lon.toFixed(6)),
+              address:assigned?f.address:p.label||f.address.trim(),verified:assigned&&f.verified}));setMapOpen(false);
           }}/>}</div>
-        <label className="check wide"><input type="checkbox" {...bind('verified',true)}/>Адрес проверен для тестового маршрута</label>
+        <label className="check wide"><input type="checkbox" {...bind('verified',true)} required={assigned}/>{assigned?'Адрес доставки проверен':'Адрес проверен для тестового маршрута'}</label>
       </div><details><summary>Этаж, въезд и инструкции</summary><div className="form-grid">
         <Field label="Парковка, мин"><input type="number" {...bind('parking_minutes')} min="0" max="120" step="1" required/></Field>
         <label className="check"><input type="checkbox" {...bind('has_cart',true)}/>Есть тележка</label>
@@ -112,7 +114,7 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
         <Field label="Долгота"><input type="number" {...bind('longitude')} min="-180" max="180" step="any"/></Field>
       </div></details></fieldset>
       <fieldset><legend>Время доставки</legend><div className="form-grid">
-        <Field label="Дата доставки" wide><input type="date" value={form.date} onChange={e=>{const next=e.target.value;setForm(f=>({...f,date:next,can_deliver_today:next>config.today&&f.can_deliver_today}));}} required/></Field>
+        <Field label="Дата доставки" wide><input type="date" value={form.date} onChange={e=>{const next=e.target.value;setForm(f=>({...f,date:next,can_deliver_today:next>config.today&&f.can_deliver_today}));}} disabled={assigned} required/></Field>
         {form.date>config.today&&<label className="check wide"><input type="checkbox" checked={form.can_deliver_today}
           onChange={e=>{const checked=e.target.checked;setForm(f=>({...f,can_deliver_today:checked,consentChanged:true}));}}/>Можно доставить сегодня</label>}
         <Field label="Принимают с"><input type="time" {...bind('start')} required/></Field><Field label="Принимают до"><input type="time" {...bind('end')} required/></Field>
@@ -173,7 +175,8 @@ export function Journal({day,onOpen,onRoutes}) {
     </div></>;
 }
 export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, send, close, saved, repeat, edit }) {
-  const [o]=useState(order);
+  const [opened]=useState(order);
+  const o=editable?opened:order;
   const [newShift,setNewShift]=useState('');
   const [mode,setMode]=useState('');
   const [date,setDate]=useState(o.date);
@@ -201,6 +204,7 @@ export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, sen
     ['Домофон и код',o.intercom],['Как войти или подъехать',o.access_instructions],['Платный въезд',o.paid_entry?'Да':null]);
   if(o.latitude!=null&&o.longitude!=null)rows.push(['Координаты',[o.latitude,o.longitude].join(', ')]);
   const canChange=editable&&['pending','assigned'].includes(o.status)&&(!trip||trip.status==='planned');
+  const canEdit=canChange||(editable&&o.status==='assigned'&&trip?.status==='active');
   const canRemove=canChange||(canPlan&&o.status==='assigned'&&trip?.status==='active');
   const canReschedule=canRemove||(editable&&o.status==='failed'&&!o.rescheduled_to);
   const alternatives=shifts.filter(s=>s.id!==o.shift_id&&['confirmed','active'].includes(s.status));
@@ -220,7 +224,7 @@ export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, sen
   }
   return <Dialog title={'Заказ №'+o.id} close={()=>{if(!busy) close();}}><div className="detail-body"><p className="row" style={{marginBlock:'12px'}}><Status status={o.status}/></p>
     <dl className="detail-list">{rows.filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>
-    {canChange&&!mode&&<p className="edit-action"><button className="primary" disabled={busy} onClick={()=>edit(o)}>Редактировать заказ</button></p>}
+    {canEdit&&!mode&&<p className="edit-action"><button className="primary" disabled={busy} onClick={()=>edit(o)}>Редактировать заказ</button></p>}
     {canPlan&&o.status==='assigned'&&trip?.status==='planned'&&!mode&&<details className="change-shift"><summary>Сменить экспедитора</summary>
       {alternatives.length?<form className="actions" onSubmit={reassign}><Field label="Другая подтверждённая смена"><select required value={newShift} onChange={e=>setNewShift(e.target.value)}><option value="">Выберите экспедитора</option>{alternatives.map(s=><option key={s.id} value={s.id}>{s.driver_name} · {minuteText(s.start_min)}–{minuteText(s.end_min)}</option>)}</select></Field>
       <button disabled={busy||!newShift}>Передать заказ</button></form>:<p className="sub">На эту дату пока нет другой подтверждённой смены.</p>}

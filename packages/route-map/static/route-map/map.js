@@ -233,8 +233,8 @@
     const selectionChanged=focus!==focusKey||next.focusRequest!==prev?.focusRequest;
     if(!force && focus && selectionChanged && !hasPoint(stops.find(s=>String(s.id)===focus)))chosenMode='scheme';
     const locate=hasPoint(next.location)&&(!hasPoint(prev?.location)||next.locationRequest!==prev?.locationRequest);
-    if(locate)chosenMode='geo';
-    const desired=next.picker||!stops.length?'geo':chosenMode||'geo';
+    if(locate&&(prev||!next.preferScheme))chosenMode='geo';
+    const desired=next.picker||!stops.length?'geo':chosenMode||(next.preferScheme?'scheme':'geo');
     $('scheme').disabled=!stops.length;
     $('modes').hidden=Boolean(data.picker);
     $('pick-centre').hidden=!data.picker;

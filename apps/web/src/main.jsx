@@ -4,7 +4,7 @@ import {isAndroidOffice,request} from './api';
 import {Brand,Icon} from './ui';
 import {Journal,NewOrder,OrderDetail} from './Orders';
 import {Dispatch} from './Dispatch';
-import {DriverShift} from './DriverShift';
+import {DriverOrderUpdates,DriverShift} from './DriverShift';
 import {Reports} from './Reports';
 import {Resources} from './Resources';
 import {PasswordDialog} from './PasswordDialog';
@@ -118,6 +118,8 @@ function Workspace({session,exit,theme,toggle}) {
   const global=tab==='catalog'||tab==='customers';
   const mobileMenu=['sections','profile'].includes(dialog?.kind)?dialog.kind:null;
   const changePassword=()=>setDialog({kind:'password'});
+  const openOrder=id=>setDialog({kind:'order',id});
+  const editOrder=(previous,locate=false)=>setDialog({kind:'edit',previous,locate});
   return <div className="app-shell"><a className="skip" href="#workspace">К рабочей области</a>
     <Sidebar user={user} tab={tab} navigate={navigate} mobileNavigate={mobileNavigate} openMenu={kind=>setDialog({kind})} menu={mobileMenu}
       theme={theme} toggle={toggle} password={changePassword} logout={logout}/>
@@ -135,6 +137,7 @@ function Workspace({session,exit,theme,toggle}) {
   </div></header>
   {error&&<p className="error" role="alert">{error}{day?' Показаны последние полученные данные.':''}</p>}
   {message&&<p className="success" role="status">{message}</p>}
+  {day&&user.role==='driver'&&<DriverOrderUpdates key={date} day={day} send={send} reload={reloadDriverDay} onOpen={openOrder}/>}
   {day&&tab==='orders'&&administrator&&!day.products.some(p=>p.active)&&
     <p className="notice">Чтобы принять первый заказ, <button className="link-button" onClick={()=>navigate('catalog')}>добавьте бренд воды в каталог</button>.</p>}
   {!day&&!error&&<p role="status">Загружаем данные дня…</p>}
@@ -143,8 +146,9 @@ function Workspace({session,exit,theme,toggle}) {
     config={config} send={send} reload={reloadDriverDay} onMap={()=>navigate('atlas')}
     onOpen={id=>setDialog({kind:'order',id})}/>}
   {day&&tab==='customers'&&editable&&<Customers get={get} onRepeat={previous=>setDialog({kind:'new',previous})}/>}
-  {day&&tab==='routes'&&<Dispatch key={date} day={day} date={date} config={config} canPlan={canPlan} get={get} send={send} refresh={refresh} onOpen={id=>setDialog({kind:'order',id})}/>}
-  {day&&tab==='atlas'&&<React.Suspense fallback={<p role="status">Открываем карту рейсов…</p>}><RouteAtlas key={date+':'+demo} day={day} date={date} config={config} get={get} demo={demo} setDemo={next=>navigate('atlas',next)} onOpen={id=>setDialog({kind:'order',id})}/></React.Suspense>}
+  {day&&tab==='routes'&&<Dispatch key={date} day={day} date={date} config={config} canPlan={canPlan} get={get} send={send} refresh={refresh} onOpen={openOrder} onEdit={editable?editOrder:undefined}/>}
+  {day&&tab==='atlas'&&<React.Suspense fallback={<p role="status">Открываем карту рейсов…</p>}><RouteAtlas key={date+':'+demo} day={day} date={date} config={config} get={get} demo={demo} setDemo={next=>navigate('atlas',next)} onOpen={openOrder}
+    onEdit={editable?id=>editOrder(day.orders.find(o=>o.id===id),true):undefined}/></React.Suspense>}
   {day&&tab==='report'&&<Reports key={date} reports={day.reports} date={date} send={send} download={path=>response(path,{csv:true})} refresh={refresh}/>}
   {day&&tab==='catalog'&&<Catalog products={day.products||[]} canEdit={administrator} edit={product=>setDialog({kind:'product',product})}/>}
   </main></div>
@@ -156,11 +160,11 @@ function Workspace({session,exit,theme,toggle}) {
   {dialog?.kind==='calendar'&&<OrderCalendar get={get} date={date} today={config.today} close={()=>setDialog(null)}
     choose={chosen=>{setDialog(null);setDate(chosen);setMessage('');}}
     open={order=>{setDate(order.date);setDialog({kind:'order',id:order.id});setMessage('');}}/>}
-  {day&&(dialog?.kind==='new'||dialog?.kind==='edit')&&<NewOrder date={dialog.kind==='edit'?dialog.previous.date:date} editing={dialog.kind==='edit'} previous={dialog.previous} get={get} products={day.products||[]} config={config} send={send} close={()=>setDialog(null)} saved={saved}/>}
+  {day&&(dialog?.kind==='new'||dialog?.kind==='edit')&&<NewOrder date={dialog.kind==='edit'?dialog.previous.date:date} editing={dialog.kind==='edit'} previous={dialog.previous} locate={dialog.locate} get={get} products={day.products||[]} config={config} send={send} close={()=>setDialog(null)} saved={saved}/>}
   {day&&dialog?.kind==='product'&&<ProductDialog product={dialog.product} send={send} close={()=>setDialog(null)} saved={note=>saved(date,note)}/>}
   {day&&dialog?.kind==='resources'&&<Resources date={date} get={get} send={send} close={()=>setDialog(null)} refresh={saved} canEditVehicles={administrator}/>}
   {day&&['employee','vehicle'].includes(dialog?.kind)&&<Registration kind={dialog.kind} send={send} close={()=>setDialog(null)} saved={note=>saved(date,note)}/>}
-  {order&&dialog?.kind==='order'&&<OrderDetail key={order.id} order={order} trip={day.trips.find(t=>t.id===order.trip_id)} shift={day.shifts.find(s=>s.id===order.shift_id)} shifts={day.shifts} canPlan={canPlan} editable={editable} send={send} close={()=>setDialog(null)} saved={saved} repeat={previous=>setDialog({kind:'new',previous})} edit={previous=>setDialog({kind:'edit',previous})}/>}
+  {order&&dialog?.kind==='order'&&<OrderDetail key={order.id} order={order} trip={day.trips.find(t=>t.id===order.trip_id)} shift={day.shifts.find(s=>s.id===order.shift_id)} shifts={day.shifts} canPlan={canPlan} editable={editable} send={send} close={()=>setDialog(null)} saved={saved} repeat={previous=>setDialog({kind:'new',previous})} edit={editOrder}/>}
   </div>;
 }
 

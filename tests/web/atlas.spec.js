@@ -215,6 +215,93 @@ test('рабочие точки с координатами и без них о�
   await expect(map.locator('.leaflet-popup')).toContainText('Учебная геоточка');
 });
 
+test('экспедитор видит пять точек без координат, правку назначенного заказа и продажу на месте',async({page,browser,request})=>{
+  const manager=await auth(request,'manager');
+  const email='driver-browser-fix@farvater.test';
+  async function post(path,data,headers=manager){
+    const response=await request.post('/api'+path,{headers,data});
+    if(!response.ok())throw Error(await response.text());
+    return response.json();
+  }
+  const {today}=await (await request.get('/api/config')).json();
+  const vehicle=await post('/vehicles',{name:'Учебный автомобиль',capacity_kg:1000,extra_kg:0,length_mm:4200,
+    body_height_mm:2200,total_height_mm:2500});
+  const driver=await post('/accounts',{name:'Учебный экспедитор веб',role:'driver',email,password});
+  const {token}=await post('/login',{email,password},{});
+  const driverHeaders={Authorization:'Bearer '+token};
+  const shift=await post('/shifts',{date:today,driver_id:driver.id,vehicle_id:vehicle.id,start_min:480,end_min:1080});
+  await post('/shifts/'+shift.id+'/confirm',{},driverHeaders);
+  const orders=[];
+  for(let i=1;i<=5;i++){
+    const order=await post('/orders',{name:'Проверка экспедитора '+i,phone:'+70000000711',address:'Учебная остановка '+i,
+      address_verified:true,date:today,window_start:480,window_end:1080,water:1,water_price:13500,category:'retail',payment_method:'cash'});
+    await post('/plan',{date:today,order_id:order.id,shift_id:shift.id});
+    orders.push(order);
+  }
+  async function driverDay(){
+    return (await request.get('/api/day?date='+today,{headers:driverHeaders})).json();
+  }
+  const trip=(await driverDay()).trips[0];
+  await post('/trips/'+trip.id+'/start',{actual_start:480,water:9},{...driverHeaders,'Idempotency-Key':crypto.randomUUID()});
+
+  const mobile=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  try{
+    const worker=await mobile.newPage();
+    await worker.goto('/?view=atlas');
+    await worker.getByLabel('Электронная почта').fill(email);
+    await worker.getByLabel('Пароль',{exact:true}).fill(password);
+    await worker.getByRole('button',{name:'Войти',exact:true}).click();
+    const map=iframe(worker);
+    await expect(map.getByRole('button',{name:'Схема'})).toHaveAttribute('aria-pressed','true');
+    await expect(map.locator('.stop-icon')).toHaveCount(5);
+    await worker.getByRole('button',{name:'На весь экран'}).click();
+    await expect(map.locator('.stop-icon')).toHaveCount(5);
+    await worker.getByRole('dialog',{name:'Карта рейсов'}).getByRole('button',{name:'Закрыть'}).click();
+
+    await signIn(page);
+    await page.getByRole('button',{name:'Маршруты',exact:true}).click();
+    await page.getByRole('button',{name:/Учебный экспедитор веб/}).click();
+    await page.getByRole('button',{name:'Редактировать заказ №'+orders[0].id}).click();
+    const editor=page.getByRole('dialog');
+    await editor.getByText('Координаты для карты',{exact:true}).click();
+    await editor.getByLabel('Широта').fill('55.72');
+    await editor.getByLabel('Долгота').fill('37.59');
+    await editor.getByText('Этаж, въезд и инструкции',{exact:true}).click();
+    await editor.getByLabel('Инструкции экспедитору').fill('Вход со двора');
+    await editor.getByRole('button',{name:'Сохранить изменения'}).click();
+    await expect(page.getByRole('status')).toContainText('Экспедитору отправлено уведомление');
+    await worker.getByRole('button',{name:'Обновить данные'}).click();
+    const notice=worker.getByRole('region',{name:'Изменения заказов'});
+    await expect(notice).toContainText('Оператор изменил заказ №'+orders[0].id);
+    await expect(map.getByRole('button',{name:'География'})).toHaveAttribute('aria-pressed','true');
+    await expect(map.locator('.stop-icon')).toHaveCount(1);
+    await notice.getByRole('button',{name:'Открыть заказ'}).click();
+    await expect(worker.getByRole('dialog')).toContainText('Вход со двора');
+    await worker.getByRole('dialog').getByRole('button',{name:'Закрыть'}).click();
+    await notice.getByRole('button',{name:'Отметить прочитанным'}).click();
+    await expect(notice).toHaveCount(0);
+
+    await worker.getByRole('button',{name:'Смена',exact:true}).click();
+    await worker.getByRole('button',{name:'Продажа на месте',exact:true}).click();
+    const sale=worker.getByRole('dialog',{name:'Продажа на месте'});
+    await sale.getByLabel('Имя клиента').fill('Покупатель по пути');
+    await sale.getByLabel('Телефон').fill('+70000000722');
+    await sale.getByLabel('Адрес выдачи').fill('Учебная выдача');
+    await expect(sale.getByLabel('Свободная вода')).toContainText('4 бут.');
+    await sale.getByLabel('Выдано воды, бут.').fill('2');
+    await sale.getByLabel('Принято пустой тары, шт.').fill('1');
+    await sale.getByLabel('Получена ли оплата').selectOption('yes');
+    await sale.getByRole('button',{name:'Записать продажу'}).click();
+    await expect(worker.getByRole('region',{name:'Продажи на месте'})).toContainText('Покупатель по пути');
+    const after=await driverDay();
+    expect(after.orders.filter(order=>order.status==='assigned'&&order.trip_id===trip.id)).toHaveLength(5);
+    expect(after.trips[0]).toMatchObject({water_left:7,empty_collected:1,planned_water:5});
+    expect(after.orders.find(order=>order.origin==='on_site')).toMatchObject({paid:true,status:'delivered',water:2});
+  }finally{
+    await mobile.close();
+  }
+});
+
 test('карта пустого дня показывает географию и местоположение после обновления',async({page,context,baseURL,request})=>{
   await context.grantPermissions(['geolocation'],{origin:baseURL});
   await context.setGeolocation({latitude:55.73,longitude:37.61,accuracy:35});

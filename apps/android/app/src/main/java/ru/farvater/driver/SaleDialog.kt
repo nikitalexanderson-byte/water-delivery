@@ -66,7 +66,7 @@ internal fun SaleDialog(
                 .getOrNull()
         else null
     FormPage(
-        "Заказ на месте",
+        "Продажа на месте",
         "Уже выдано",
         close,
         confirm = {

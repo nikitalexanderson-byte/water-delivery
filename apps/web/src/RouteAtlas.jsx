@@ -57,7 +57,7 @@ function liveRoutes(day){
   for(const order of day.orders){
     if(!order.trip_id||order.origin==='on_site'||order.status==='cancelled')continue;
     const point={id:String(order.id),position:order.position,address:order.address,name:order.name,phone:order.phone,
-      water:order.water,eta:order.eta,lat:order.latitude,lon:order.longitude};
+      water:order.water,eta:order.eta,status:order.status,lat:order.latitude,lon:order.longitude};
     if(!stops.has(order.trip_id))stops.set(order.trip_id,[]);
     stops.get(order.trip_id).push(point);
   }
@@ -93,7 +93,7 @@ function useLivePositions(get,date){
   return status;
 }
 
-export function RouteAtlas({day,date,config,get,onOpen,demo,setDemo}){
+export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo}){
   const [chosen,setChosen]=useState(null);
   const [point,setPoint]=useState(null);
   const [focusRequest,setFocusRequest]=useState(0);
@@ -128,9 +128,11 @@ export function RouteAtlas({day,date,config,get,onOpen,demo,setDemo}){
   const road=roads[active?.id];
   const incoming=new Map((road?.legs??[]).map(leg=>[String(leg.to_id),leg]));
   const positions=new Map(active?.stops.map(stop=>[stop.id,stop.position]));
+  const stops=useMemo(()=>shown.flatMap(t=>t.stops),[shown]);
+  const preferScheme=stops.length>0&&stops.every(s=>!validPoint(s));
   const payload=useMemo(()=>({trips:shown,roads,base,activeTripId:active?.id??null,focusedStopId:selected?.id??null,
-    focusRequest,location,tracked,locationRequest,theme,tilesEnabled:config.map_tiles_enabled===true}),
-    [shown,roads,base,active,selected,focusRequest,location,tracked,locationRequest,theme,config.map_tiles_enabled]);
+    focusRequest,location,tracked,locationRequest,theme,preferScheme,tilesEnabled:config.map_tiles_enabled===true}),
+    [shown,roads,base,active,selected,focusRequest,location,tracked,locationRequest,theme,preferScheme,config.map_tiles_enabled]);
   const choosePoint=useCallback((trip,id)=>{
     if(!trips.find(t=>t.id===trip)?.stops.some(s=>s.id===id))return;
     setChosen(trip);setPoint(id);setFocusRequest(n=>n+1);
@@ -152,7 +154,6 @@ export function RouteAtlas({day,date,config,get,onOpen,demo,setDemo}){
       setLocating(false);
     },{enableHighAccuracy:true,timeout:12000,maximumAge:0});
   }
-  const stops=shown.flatMap(t=>t.stops);
   const water=stops.reduce((total,s)=>total+s.water,0);
   const tripWater=active?.stops.reduce((sum,s)=>sum+s.water,0)??0;
   const links=active?routeLinks(active,active.base??base):[];
@@ -184,6 +185,7 @@ export function RouteAtlas({day,date,config,get,onOpen,demo,setDemo}){
       </div>
       {!active&&<Empty title="На этот день рейсов пока нет" detail="Распределите заказы в разделе «Маршруты» или откройте учебный пример."/>}
       {active&&<RoadSummary road={road} retry={retry}/>}
+      {preferScheme&&<p className="atlas-note">Остановки без координат показаны на схеме в порядке объезда.</p>}
       <div className={'atlas-work'+(active&&listShown?'':' atlas-wide')}>
         {active&&listShown&&<aside className="atlas-list" aria-label="Остановки выбранного рейса">
           <div className="atlas-trip"><h2>{active.label}</h2><p>{active.crew}</p>
@@ -195,7 +197,9 @@ export function RouteAtlas({day,date,config,get,onOpen,demo,setDemo}){
                 {incoming.has(s.id)&&<RoadLeg leg={incoming.get(s.id)} from={incoming.get(s.id).from_id==='base'?'От базы':'От точки '+positions.get(String(incoming.get(s.id).from_id))}/>}</span>
             </button>
             {selected?.id===s.id&&<div className="atlas-stop-actions">{s.phone&&<a href={'tel:'+s.phone.replace(/[^+0-9]/g,'')}>{s.phone}</a>}
-              {!demo&&<button onClick={()=>onOpen(Number(s.id))}>Заказ № {s.id}</button>}</div>}
+              {!demo&&<button onClick={()=>onOpen(Number(s.id))}>Заказ № {s.id}</button>}
+              {!demo&&!validPoint(s)&&onEdit&&s.status==='assigned'&&['planned','active'].includes(active.status)&&
+                <button onClick={()=>onEdit(Number(s.id))}>Указать координаты</button>}</div>}
           </li>)}</ol>
           <div className="atlas-external">{incoming.has('base')&&<RoadLeg leg={incoming.get('base')} from="Возврат на базу"/>}
             {links.map(link=><a key={link.url} target="_blank" rel="noopener noreferrer" href={link.url}>{link.label} ↗</a>)}

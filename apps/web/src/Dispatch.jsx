@@ -23,7 +23,7 @@ function PendingOrder({order,shifts,onAssign,onOpen,canPlan,working,suggestion,r
   </form>}</div>;
 }
 
-export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen}) {
+export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit}) {
   const [selectedId,select]=useState(null);
   const [message,setMessage]=useState('');
   const [error,setError]=useState('');
@@ -101,6 +101,8 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen}) {
         {stops.map((o,i)=><li key={o.id}><span className="stop-time">{minuteText(o.eta)}</span><span className="point-marker">{i+1}</span><div><button className="link-button" onClick={()=>onOpen(o.id)} aria-label={(i+1)+'. '+o.address}>{o.address}</button>
           <small>{o.name} · <span className="measure">{o.water} бут.</span>{o.status==='delivered'?' · доставлено':o.status==='failed'?' · срыв доставки':''}</small>
           <small>Окно {minuteText(o.window_start)}–{minuteText(o.window_end)}</small>
+          {onEdit&&o.status==='assigned'&&['planned','active'].includes(t.status)&&<button className="link-button"
+            aria-label={'Редактировать заказ №'+o.id} onClick={()=>onEdit(o)}>Редактировать заказ</button>}
           {extraSales.filter(s=>s.source_order_id===o.id).map(s=><div key={s.id}><button className="link-button" onClick={()=>onOpen(s.id)}>Продажа на месте №{s.id} · <span className="measure">{s.water} бут.</span></button></div>)}
         </div></li>)}
         <li className="base-stop"><span className="stop-time">{minuteText(t.actual_return)}</span><span className="point-marker"><Icon name="pin" size={15}/></span><div><strong>Возврат на базу</strong><small>{base}</small></div></li></ol>
