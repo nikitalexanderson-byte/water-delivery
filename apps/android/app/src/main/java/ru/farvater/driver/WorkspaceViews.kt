@@ -629,6 +629,7 @@ internal fun AccountView(model: DriverModel, password: () -> Unit) {
         ReminderPermission(model)
         UpdateSettings()
     }
+    CardBlock { PrivacyLinks() }
     OutlinedButton(
         onClick = { model.logout() },
         enabled = !model.busy,

@@ -161,6 +161,7 @@ private fun SignIn(model: DriverModel, signUp: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text("Создать аккаунт") }
             UpdateSettings()
+            PrivacyLinks()
         }
     }
 }

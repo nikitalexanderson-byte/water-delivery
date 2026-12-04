@@ -18,6 +18,8 @@ internal class OfficeOrigin(val url: String) {
         uri.scheme.equals(site.scheme, ignoreCase = true) && uri.host.equals(site.host, ignoreCase = true) &&
         port(uri) == port(site)
     fun parse(url: String): URI? = runCatching { URI(url) }.getOrNull()
+    fun isPublicDataPage(uri: URI) = accepts(uri) && uri.rawQuery == null && uri.rawFragment == null &&
+        uri.rawPath in setOf(PRIVACY_PAGE, ACCOUNT_DELETION_PAGE)
     fun reportDate(uri: URI): String? {
         if (!accepts(uri) || uri.rawPath != OFFICE_REPORT || uri.rawFragment != null) return null
         val date = Regex("""date=(\d{4}-\d{2}-\d{2})""").matchEntire(uri.rawQuery.orEmpty())

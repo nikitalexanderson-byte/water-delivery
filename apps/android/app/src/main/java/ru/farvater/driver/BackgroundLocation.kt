@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -56,6 +57,7 @@ internal fun BackgroundLocationSetting(account: String, activeTrip: Int?) {
     val enabled = backgroundLocationEnabled(account)
     val sharing by TripTrackingService.state.collectAsState()
     var error by remember(account) { mutableStateOf("") }
+    var explain by rememberSaveable(account) { mutableStateOf(false) }
     fun choose(value: Boolean) {
         trackingPreferences(context).edit().putBoolean(account, value).apply()
         if (!value) TripTrackingService.stop(context)
@@ -68,8 +70,7 @@ internal fun BackgroundLocationSetting(account: String, activeTrip: Int?) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(enabled, role = Role.Switch) { value ->
                 error = ""
-                if (!value || positionAllowed(context)) choose(value)
-                else permission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+                if (value) explain = true else choose(false)
             },
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -83,4 +84,30 @@ internal fun BackgroundLocationSetting(account: String, activeTrip: Int?) {
             else "Передача геопозиции запускается на активном рейсе.")
         if (error.isNotBlank()) Feedback(error, true)
     }
+    if (explain) TripLocationDisclosure(
+        automatic = true,
+        dismiss = { explain = false },
+        confirm = {
+            explain = false
+            if (positionAllowed(context)) choose(true)
+            else permission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+        },
+    )
+}
+
+@Composable
+internal fun TripLocationDisclosure(automatic: Boolean, dismiss: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Передача геопозиции WaySlate") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("На активном рейсе WaySlate передаёт координаты, точность и время на сервер. Оператор и администратор вашей команды видят последнюю геопозицию на карте.")
+                Text("Передача продолжается при выключенном экране и в навигаторе. Её можно остановить в приложении или через уведомление Android.")
+                if (automatic) Text("Передача будет включаться автоматически во время активных рейсов.")
+            }
+        },
+        confirmButton = { TextButton(onClick = confirm) { Text("Разрешить передачу") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Отмена") } },
+    )
 }

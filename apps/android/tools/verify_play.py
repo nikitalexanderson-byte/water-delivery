@@ -20,7 +20,7 @@ def verify_elf_alignment(name, data):
             raise ValueError(f"ELF LOAD segment is not aligned for 16 KB pages: {name}")
 
 
-def verify(bundletool, bundle, version):
+def verify(bundletool, bundle, version, origin=None):
     command = ["java", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-jar", bundletool]
     subprocess.run([*command, "validate", f"--bundle={bundle}"], check=True, stdout=subprocess.DEVNULL)
     manifest = subprocess.check_output([*command, "dump", "manifest", f"--bundle={bundle}"])
@@ -32,10 +32,12 @@ def verify(bundletool, bundle, version):
     if sdk is None or int(sdk.get(android + "targetSdkVersion", "0")) < 36:
         raise ValueError("Unexpected target SDK")
     app = root.find("application")
-    if app is None or app.get(android + "usesCleartextTraffic") != "false" or app.get(android + "debuggable") == "true":
+    if (app is None or app.get(android + "usesCleartextTraffic") != "false" or
+            app.get(android + "debuggable") == "true" or app.get(android + "allowBackup") != "false"):
         raise ValueError("Expected a non-debuggable bundle with cleartext disabled")
-    if any(node.get(android + "name") == "android.permission.REQUEST_INSTALL_PACKAGES" for node in root):
-        raise ValueError("Package installation permission found in the Play bundle")
+    restricted = {"android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.ACCESS_BACKGROUND_LOCATION"}
+    if any(node.get(android + "name") in restricted for node in root):
+        raise ValueError("Unexpected restricted permission found in the Play bundle")
     if any(node.get(android + "authorities") == "ru.farvater.driver.update" for node in app.findall("provider")):
         raise ValueError("APK update provider found in the Play bundle")
     with ZipFile(bundle) as archive:
@@ -54,12 +56,17 @@ def verify(bundletool, bundle, version):
         bytecode = [name for name in entries if "/dex/" in name and name.endswith(".dex")]
         if not bytecode:
             raise ValueError("Missing application bytecode")
+        found_origin = origin is None
         for name in bytecode:
             data = archive.read(name)
+            if origin is not None and origin.encode("ascii") in data:
+                found_origin = True
             if any(marker in data for marker in (
                 b"/downloads/wayslate.apk", b"/downloads/farvater-driver.apk", b"Lru/farvater/driver/UpdateModel;",
             )):
                 raise ValueError(f"Direct APK updater found in {name}")
+        if not found_origin:
+            raise ValueError("The expected HTTPS API origin is missing from the Play bundle")
     print(f"Verified Google Play bundle: ru.farvater.driver, version code {version}")
 
 
@@ -68,5 +75,6 @@ if __name__ == "__main__":
     parser.add_argument("--bundletool", required=True, help="Path to the official bundletool-all JAR")
     parser.add_argument("--bundle", required=True, help="Path to the AAB")
     parser.add_argument("--version-code", required=True)
+    parser.add_argument("--origin", help="Expected HTTPS API origin")
     args = parser.parse_args()
-    verify(args.bundletool, args.bundle, args.version_code)
+    verify(args.bundletool, args.bundle, args.version_code, args.origin)

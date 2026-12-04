@@ -22,6 +22,7 @@ import {currentLocations,updateLocation} from './tracking.js';
 import {addBase,chooseBase,teamBases,trainingDepot} from './bases.js';
 import {prepareTrafficForecast,forecastRouting} from './traffic-forecast.js';
 import {maxTripWater} from './routing.js';
+import {privacyPages} from './privacy.js';
 
 const office=['operator','manager'];
 const administrators=['manager'];
@@ -80,7 +81,8 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     res.json({today,tomorrow,timezone:config.timezone,base_address:depot.address,base_lat:depot.lat,
       base_lon:depot.lon,example_base_address:training.address,example_base_lat:training.lat,example_base_lon:training.lon,
       water_price:config.price,shell_price:config.shellPrice,map_provider:'demo',map_tiles_enabled:config.mapTilesEnabled??false,
-      geocoder_enabled:config.geocoder.enabled,registration_enabled:config.registrationEnabled});
+      geocoder_enabled:config.geocoder.enabled,registration_enabled:config.registrationEnabled,
+      privacy_available:Boolean(config.privacy?.controller&&config.privacy.email&&config.privacy.retention)});
   });
   app.get('/api/road-routes/example/:id',async(req,res)=>{
     res.json(await roadRoute(exampleStops(req.params.id),trainingDepot(teamConfig(await sessionTeam(req)))));
@@ -395,6 +397,8 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     await audit(tx,u,'settlement.reviewed',id);return {ok:true};
   });
   app.use('/api',(req,res)=>res.status(404).json({error:'Метод API не найден'}));
+  privacyPages(app,config.privacy,{tiles:config.mapTilesEnabled,geocoder:config.geocoder.enabled,
+    routes:config.roadRouter.enabled||Boolean(config.yandexMatrix?.apiKey),sheets:config.sheets?.enabled});
   app.use(express.static(fileURLToPath(new URL('../../web/dist/',import.meta.url))));
   app.use((err,req,res,next)=>{
     if(err instanceof PlaceSearchError){

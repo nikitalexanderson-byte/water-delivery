@@ -29,7 +29,14 @@ function profile(user){
   return {identity,initials,description:roleNames[user.role]+(user.team_name?' · '+user.team_name:'')};
 }
 
-export function Sidebar({user,tab,navigate,mobileNavigate,openMenu,menu,theme,toggle,password,logout}){
+function AccountDataLinks(){
+  return <div className="account-data-links">
+    <a href="/privacy">Политика конфиденциальности</a>
+    <a href="/account-deletion">Запросить удаление аккаунта</a>
+  </div>;
+}
+
+export function Sidebar({user,tab,navigate,mobileNavigate,openMenu,menu,theme,toggle,password,logout,privacy}){
   const {identity,initials,description}=profile(user);
   const {main,extra}=mobileSections(user.role);
   return <><aside className="sidebar"><div className="sidebar-brand"><Brand/></div>
@@ -38,7 +45,8 @@ export function Sidebar({user,tab,navigate,mobileNavigate,openMenu,menu,theme,to
     <div className="side-bottom"><div className="profile"><span className="avatar" aria-hidden="true">{initials}</span><span><strong>{identity}</strong><small>{description}</small></span></div>
     <div className="side-tools"><button onClick={password} aria-label="Изменить пароль" title="Изменить пароль"><Icon name="key"/></button>
       <button onClick={toggle} aria-label={theme==='dark'?'Светлая тема':'Тёмная тема'} title={theme==='dark'?'Светлая тема':'Тёмная тема'}><Icon name={theme==='dark'?'sun':'moon'}/></button>
-      <button onClick={logout} aria-label="Выйти" title="Выйти"><Icon name="logout"/></button></div></div>
+      <button onClick={logout} aria-label="Выйти" title="Выйти"><Icon name="logout"/></button></div>
+      {privacy&&<AccountDataLinks/>}</div>
   </aside>
     <header className="mobile-work-header"><Brand/>
       <button type="button" className="mobile-profile-button" aria-label="Профиль" aria-haspopup="dialog" aria-expanded={menu==='profile'} onClick={()=>openMenu('profile')}>
@@ -56,7 +64,7 @@ export function Sidebar({user,tab,navigate,mobileNavigate,openMenu,menu,theme,to
   </>;
 }
 
-export function MobileWorkspaceMenu({kind,user,tab,navigate,theme,toggle,password,logout,close}){
+export function MobileWorkspaceMenu({kind,user,tab,navigate,theme,toggle,password,logout,close,privacy}){
   const isProfile=kind==='profile';
   const {identity,initials,description}=profile(user);
   return <Dialog className="workspace-sheet" title={isProfile?'Профиль':'Другие разделы'} close={close}>
@@ -65,6 +73,7 @@ export function MobileWorkspaceMenu({kind,user,tab,navigate,theme,toggle,passwor
         <div className="workspace-sheet-identity"><span className="avatar" aria-hidden="true">{initials}</span><div><strong>{identity}</strong><small>{description}</small></div></div>
         <button type="button" onClick={password}><Icon name="key"/>Изменить пароль</button>
         <button type="button" onClick={toggle}><Icon name={theme==='dark'?'sun':'moon'}/>{theme==='dark'?'Светлая тема':'Тёмная тема'}</button>
+        {privacy&&<AccountDataLinks/>}
         <button type="button" onClick={logout}><Icon name="logout"/>Выйти</button>
       </>:mobileSections(user.role).extra.map(([id,label])=><button type="button" key={id}
         aria-current={tab===id?'page':undefined} onClick={()=>navigate(id)}><Icon name={id}/>{label}</button>)}

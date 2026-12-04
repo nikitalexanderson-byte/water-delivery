@@ -31,6 +31,11 @@ export function configuration() {
   const root=roadUrl.pathname.replace(/\/+$/,'');
   roadUrl.pathname=/\/route\/v1\/[^/]+$/.test(root)?root+'/':root+'/route/v1/driving/';
   return { timezone, address, lat, lon, apkDownloadPath:process.env.APK_DOWNLOAD_PATH,
+    privacy:{
+      controller:z.string().trim().max(300).parse(process.env.WAYSLATE_DATA_CONTROLLER||''),
+      email:process.env.WAYSLATE_PRIVACY_EMAIL?.trim()?z.email().parse(process.env.WAYSLATE_PRIVACY_EMAIL.trim()):'',
+      retention:z.string().trim().max(2500).parse(process.env.WAYSLATE_DATA_RETENTION||''),
+    },
     sheets:sheetsConfiguration(),registrationEnabled:enabled('REGISTRATION_ENABLED',true),
     trustProxyHops:z.coerce.number().int().min(0).max(2).parse(process.env.TRUST_PROXY_HOPS||0),
     mapTilesEnabled:enabled('MAP_TILES_ENABLED',true), price: number('DEMO_WATER_PRICE_KOP',35000),

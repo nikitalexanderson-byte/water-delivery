@@ -10,7 +10,7 @@ const registrationRoles={
 
 const androidApk='/downloads/wayslate.apk';
 
-function AccessLinks(){
+function AccessLinks({privacy}){
   const [apkAvailable,setApkAvailable]=useState(false);
   useEffect(()=>{
     const controller=new AbortController();
@@ -22,10 +22,11 @@ function AccessLinks(){
   return <footer className="access-links">
     {apkAvailable&&<a className="access-map" href={androidApk} download="wayslate.apk"><Icon name="download"/>Скачать WaySlate для Android</a>}
     <a className="access-map" href="/?public-map=1"><Icon name="atlas"/>Учебная карта · 2 рейса</a>
+    {privacy&&<a className="access-map" href="/privacy">Политика конфиденциальности</a>}
   </footer>;
 }
 
-function AccessPanel({title,description,children,showMap=false,account}) {
+function AccessPanel({title,description,children,showMap=false,account,privacy}) {
   const heading=useRef(null);
   const previousTitle=useRef(title);
   useEffect(()=>{
@@ -42,7 +43,7 @@ function AccessPanel({title,description,children,showMap=false,account}) {
       {children}
     </main>
     {account}
-    {showMap&&<AccessLinks/>}
+    {showMap&&<AccessLinks privacy={privacy}/>}
   </div></div>;
 }
 
@@ -60,7 +61,7 @@ function RoleChoices({choose}) {
   </div>;
 }
 
-export function Login({onLogin,initialError,registration}) {
+export function Login({onLogin,initialError,registration,privacy}) {
   const [step,setStep]=useState('login');
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
@@ -88,7 +89,7 @@ export function Login({onLogin,initialError,registration}) {
   </AccessPanel>;
   return <AccessPanel title={signup?`Регистрация · ${roleNames[step]}`:'Вход в WaySlate'}
     description={signup?'Введите код приглашения от администратора команды.':'Управляйте доставками и рейсами своей команды.'}
-    showMap={!signup}>
+    showMap={!signup} privacy={privacy}>
     <form key={step} className="access-form" onSubmit={enter} aria-busy={busy}>
       {signup&&<Field label="Код приглашения"><input name="code" autoComplete="off" autoCapitalize="off" spellCheck={false} required/></Field>}
       {signup&&<Field label="Ваше имя"><input name="name" autoComplete="name" required maxLength={120}/></Field>}

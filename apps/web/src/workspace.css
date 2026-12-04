@@ -41,6 +41,10 @@ h1 { font-size:clamp(1.85rem,3.15vw,2.8rem); line-height:1.08; letter-spacing:-.
 .panel { border-radius:12px; }
 .panel-head h2 span,.fleet-selector h2 span { display:inline-flex; align-items:center; justify-content:center; min-width:23px; padding:1px 5px; color:var(--sub); font-weight:600; font-size:.76rem; line-height:1.5; border-radius:5px; background:var(--inset); vertical-align:middle; }
 .panel-head h2 { font-size:1.14rem; }
+.account-data-links { display:grid; gap:5px; font-size:.8rem; }
+.account-data-links a { color:inherit; }
+.side-bottom .account-data-links { margin-top:12px; }
+.workspace-sheet .account-data-links a { display:flex; align-items:center; min-height:44px; }
 .order-overview { display:grid; grid-template-columns:minmax(220px,1fr) repeat(2,minmax(205px,1fr)); border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-bottom:22px; background:var(--surface); }
 .order-overview>div { min-width:0; padding:18px clamp(16px,2vw,29px); }
 .order-overview>div+div { border-left:1px solid var(--line); }

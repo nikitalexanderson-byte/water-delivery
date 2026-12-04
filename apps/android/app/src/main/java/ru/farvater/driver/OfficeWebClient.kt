@@ -87,6 +87,10 @@ internal class OfficeWebClient(
             return true
         }
         if (!req.isForMainFrame) return uri.rawPath.startsWith("/__farvater_android/")
+        if (origin.isPublicDataPage(uri)) {
+            if (req.hasGesture()) external(uri)
+            return true
+        }
         if (uri.rawPath == OFFICE_EXIT && uri.rawQuery == null) { signOut(false); return true }
         origin.reportDate(uri)?.let { saveReport(it); return true }
         return !isPage(uri)

@@ -170,6 +170,7 @@ internal fun RouteView(day: Day?, task: ShiftFocus?, base: MapBase, repository: 
 private fun TrackingPanel(tripId: Int, sharing: TrackingState) {
     val context = LocalContext.current
     var error by rememberSaveable(tripId) { mutableStateOf("") }
+    var explain by rememberSaveable(tripId) { mutableStateOf(false) }
     fun start() {
         error = if (runCatching { TripTrackingService.start(context, tripId) }.isSuccess) ""
             else "Не удалось включить передачу. Откройте приложение и повторите."
@@ -186,11 +187,17 @@ private fun TrackingPanel(tripId: Int, sharing: TrackingState) {
             OutlinedButton(onClick = { TripTrackingService.stop(context) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Остановить передачу")
             }
-        } else Action("Передавать геопозицию") {
+        } else Action("Передавать геопозицию") { explain = true }
+    }
+    if (explain) TripLocationDisclosure(
+        automatic = false,
+        dismiss = { explain = false },
+        confirm = {
+            explain = false
             if (positionAllowed(context)) start()
             else permission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
-        }
-    }
+        },
+    )
 }
 
 @Composable

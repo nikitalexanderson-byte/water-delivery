@@ -44,6 +44,14 @@ class OfficeWorkspaceTest {
             assertNull(origin.reportDate(URI(url)))
     }
 
+    @Test fun publicDataPagesOpenOnlyAtTheConfiguredOrigin() {
+        assertTrue(origin.isPublicDataPage(URI(origin.url + PRIVACY_PAGE)))
+        assertTrue(origin.isPublicDataPage(URI(origin.url + ACCOUNT_DELETION_PAGE)))
+        assertFalse(origin.isPublicDataPage(URI(origin.url + "${ACCOUNT_DELETION_PAGE}?token=t")))
+        assertFalse(origin.isPublicDataPage(URI("https://other.example" + ACCOUNT_DELETION_PAGE)))
+        assertFalse(origin.isPublicDataPage(URI(origin.url + OFFICE_ENTRY)))
+    }
+
     @Test fun externalLinksOnlySupportTheDiallerAndKnownMapDestinations() {
         for (url in listOf("tel:+70000000000", "https://yandex.ru/maps/?rtt=auto", "https://www.openstreetmap.org/copyright"))
             assertTrue(officeExternalAllowed(URI(url)))
