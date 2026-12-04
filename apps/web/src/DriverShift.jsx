@@ -270,7 +270,7 @@ export function DriverOrderUpdates({day,userId,date,today,send,reload,onOpen}) {
   const [reading,setReading]=useState(null);
   const [error,setError]=useState('');
   const [readVersions,setReadVersions]=useState({});
-  const [popup,setPopup]=useState(null);
+  const [popup,setPopup]=useState([]);
   const [expanded,setExpanded]=useState(false);
   const preference='wayslate:driver-notifications:'+userId;
   const delivered=preference+':'+date;
@@ -291,12 +291,11 @@ export function DriverOrderUpdates({day,userId,date,today,send,reload,onOpen}) {
     if(!fresh.length)return;
     for(const update of fresh)seen[update.order_id]=update.version;
     localStorage.setItem(delivered,JSON.stringify(seen));
-    if(enabled)setPopup({text:fresh.length===1?orderUpdateTitle(fresh[0]):`Новые изменения заказов · ${fresh.length}`,
-      ids:fresh.map(update=>update.order_id)});
+    if(enabled)setPopup(fresh);
   },[today,delivered,updates,enabled]);
   useEffect(()=>{
-    if(!popup)return;
-    const timer=setTimeout(()=>setPopup(null),5000);
+    if(!popup.length)return;
+    const timer=setTimeout(()=>setPopup([]),5000);
     return ()=>clearTimeout(timer);
   },[popup]);
   async function markRead(update){
@@ -304,7 +303,10 @@ export function DriverOrderUpdates({day,userId,date,today,send,reload,onOpen}) {
     try{
       await send('/orders/'+update.order_id+'/read-update',{version:update.version});
       setReadVersions(read=>({...read,[update.order_id]:update.version}));
-      setPopup(previous=>previous?.ids.includes(update.order_id)?null:previous);
+      setPopup(previous=>{
+        const remaining=previous.filter(item=>item.order_id!==update.order_id||item.version>update.version);
+        return remaining.length===previous.length?previous:remaining;
+      });
       await reload();
     }catch(err){setError(err.message);}finally{setReading(null);}
   }
@@ -314,12 +316,12 @@ export function DriverOrderUpdates({day,userId,date,today,send,reload,onOpen}) {
         const checked=event.target.checked;
         localStorage.setItem(preference,checked?'on':'off');
         setEnabled(checked);
-        if(!checked)setPopup(null);
+        if(!checked)setPopup([]);
       }}/>Показывать всплывающие уведомления</label>
     </details>
-    {popup&&<div className="driver-order-popup" role="status">
-      <strong>{popup.text}</strong><button type="button" className="icon-button" aria-label="Закрыть уведомление"
-        onClick={()=>setPopup(null)}>×</button>
+    {popup.length>0&&<div className="driver-order-popup" role="status">
+      <strong>{popup.length===1?orderUpdateTitle(popup[0]):`Новые изменения заказов · ${popup.length}`}</strong>
+      <button type="button" className="icon-button" aria-label="Закрыть уведомление" onClick={()=>setPopup([])}>×</button>
     </div>}
     {updates.length>0&&<section className="notice driver-updates" aria-label="Изменения заказов">
     <ul>{(expanded?updates:updates.slice(0,3)).map(update=><li key={update.order_id}>
@@ -381,7 +383,8 @@ export function DriverOperations({action,day,config,send,reload,onClose,onSaved}
 export function DriverStopActions({order,trip,products,today,open}) {
   if(!today||trip?.status!=='active'||order.origin==='on_site')return null;
   const work=order.status==='assigned';
-  const sell=['assigned','delivered'].includes(order.status)&&saleOptions(trip,products).length>0;
+  const sell=['assigned','delivered'].includes(order.status)&&
+    (saleOptions(trip,products).length>0||(trip.stock_revision!=null&&products.some(product=>product.active)));
   if(!work&&!sell)return null;
   return <div className="actions">
     {work&&<>

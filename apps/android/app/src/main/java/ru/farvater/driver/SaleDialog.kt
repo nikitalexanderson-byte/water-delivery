@@ -21,7 +21,9 @@ internal fun saleRubles(kopecks: Long): String = BigDecimal.valueOf(kopecks, 2).
 @Composable
 internal fun SaleDialog(
     stop: Stop?,
-    options: List<SaleOption>,
+    trip: Trip,
+    freeOptions: List<SaleOption>,
+    products: List<Product>,
     shellPrice: Long?,
     pumpPrice: Long?,
     close: () -> Unit,
@@ -29,6 +31,11 @@ internal fun SaleDialog(
     serverError: String,
     submit: (JSONObject) -> Unit,
 ) {
+    val revision = rememberSaveable(trip.id) { trip.stockRevision ?: 0 }.takeIf { it > 0 }
+    var past by rememberSaveable { mutableStateOf(false) }
+    var waterLeft by rememberSaveable { mutableStateOf("") }
+    val historicalOptions = products.map { SaleOption(it, 10_000) }
+    val options = if (past) historicalOptions else freeOptions
     var selected by rememberSaveable { mutableIntStateOf(options.firstOrNull()?.product?.id ?: 0) }
     val option = options.firstOrNull { it.product.id == selected }
     var quantity by rememberSaveable { mutableStateOf("") }
@@ -62,6 +69,7 @@ internal fun SaleDialog(
     val units = readCount(quantity)
     val newShells = readCount(shells)
     val collected = readCount(empty)
+    val remaining = readCount(waterLeft)?.takeIf { it <= 10_000 }
     val unitPrice = readSalePrice(price)
     val pumpUnits = readCount(pumps)?.takeIf { it in 1..10_000 }
     val pumpUnitPrice = readSalePrice(pumpRubles)?.takeIf { it > 0 }
@@ -76,6 +84,10 @@ internal fun SaleDialog(
                 }
                 .getOrNull()
         else null
+    val previousTotal = stop?.let { point -> trip.saleGroups.find { point.id in it.relatedIds } }
+    val addPlanned = stop != null && previousTotal?.deliveryIds?.contains(stop.id) != true
+    val customerWater = (previousTotal?.water ?: 0) + (if (addPlanned) stop?.water ?: 0 else 0) + (units ?: 0)
+    val customerAmount = (previousTotal?.amount ?: 0L) + (if (addPlanned) stop?.total ?: 0L else 0L) + (total ?: 0L)
     FormPage(
         "Продажа на месте",
         "Уже выдано",
@@ -87,7 +99,8 @@ internal fun SaleDialog(
                     mall && mallFloor == null -> "Укажите этаж ТЦ"
                     option == null -> "Выберите доступный бренд"
                     units == null || units !in 1..option.free ->
-                        "Укажите количество в пределах свободного запаса"
+                        if (past) "Укажите количество уже выданных бутылей" else "Укажите количество в пределах свободного запаса"
+                    past && (revision == null || remaining == null) -> "Введите фактический остаток полных бутылей, включая 0"
                     newShells == null || newShells > units ->
                         "Количество новой тары превышает количество воды"
                     newShells > 0 && shellPrice == null -> "Обновите смену, чтобы загрузить цену тары"
@@ -114,6 +127,8 @@ internal fun SaleDialog(
                                 else put("new_customer", customer)
                                 if (pump && pumpUnits != null && pumpUnitPrice != null)
                                     put("pump", json("quantity" to pumpUnits, "unit_price" to pumpUnitPrice))
+                                if (past && revision != null && remaining != null)
+                                    put("past_sale", json("revision" to revision, "water_left" to remaining))
                             }
                         )
                         ""
@@ -142,15 +157,25 @@ internal fun SaleDialog(
             }
         }
         CardBlock {
-            Heading("Свободная вода")
+            if (revision != null && historicalOptions.isNotEmpty()) {
+                Choices(listOf("new" to "Новая продажа", "past" to "Уже продано, но продажи ещё нет в WaySlate"),
+                    if (past) "past" else "new") { choice ->
+                    past = choice == "past"
+                    val available = if (past) historicalOptions else freeOptions
+                    if (available.none { it.product.id == selected }) selected = available.firstOrNull()?.product?.id ?: 0
+                }
+            }
+            Heading(if (past) "Бренд проданной воды" else "Свободная вода")
+            if (!past && options.isEmpty()) Muted("На борту нет свободной воды для новой продажи.")
             Choices(
-                options.map { it.product.id.toString() to "${it.product.name} · ${it.free} бут." },
+                options.map { it.product.id.toString() to if (past) it.product.name else "${it.product.name} · ${it.free} бут." },
                 selected.toString(),
             ) {
                 selected = it.toInt()
             }
             Input("Выдано", quantity, { quantity = it }, suffix = "бут.")
             Input("Цена за бутыль", price, { price = it }, KeyboardType.Decimal, suffix = "₽")
+            if (past) Input("Осталось полных бутылей этого бренда", waterLeft, { waterLeft = it }, suffix = "бут.")
         }
         CardBlock {
             Heading("Тара")
@@ -173,10 +198,13 @@ internal fun SaleDialog(
             if (method == "bank")
                 Input("Название компании", company, { company = it }, KeyboardType.Text)
             PairLine("Итого", total?.let(::money) ?: "—")
+            if (stop != null && units != null && total != null)
+                PairLine("Всего этому клиенту после продажи", "$customerWater бут. · ${money(customerAmount)}")
             Choices(listOf("paid" to "Оплата подтверждена", "unpaid" to "Пока не оплачено"), paid) {
                 paid = it
             }
-            Muted("После подтверждения выданная вода спишется из свободного запаса рейса.")
+            Muted(if (past) "Укажите пустую тару, принятую только по этой продаже."
+                else "После подтверждения выданная вода спишется из свободного запаса рейса.")
         }
     }
 }

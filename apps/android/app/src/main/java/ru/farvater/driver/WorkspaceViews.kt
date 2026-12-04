@@ -387,7 +387,7 @@ internal fun PointView(
     if (
         trip.status == "active" &&
             (current || stop.status == "delivered") &&
-            day.sales(trip).isNotEmpty()
+            day.canRecordSale(trip)
     )
         TextButton(
             onClick = { open("sale", stop.id) },
@@ -402,7 +402,7 @@ internal fun PointView(
 
 @Composable
 internal fun NewSaleAction(day: Day, trip: Trip, locked: Boolean, click: () -> Unit) {
-    val available = day.sales(trip).isNotEmpty()
+    val available = day.canRecordSale(trip)
     OutlinedButton(onClick = click, enabled = !locked && available,
         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
         Symbol(Mark.Plus)

@@ -69,8 +69,13 @@ test('загрузка по согласованию, прошлая прода�
     await load.getByLabel('Фактическое время выезда').fill('08:00');
     await load.getByRole('button',{name:'Начать рейс'}).click();
     await expect(load).toBeHidden();
-    await worker.getByRole('button',{name:'Продажа на месте',exact:true}).click();
     const sale=worker.getByRole('dialog',{name:'Продажа на месте'});
+    await worker.getByRole('button',{name:'Продажа этому клиенту',exact:true}).click();
+    await expect(sale).toContainText('Учебный клиент');
+    await expect(sale.getByRole('button',{name:'Записать продажу'})).toBeDisabled();
+    await expect(sale.getByRole('checkbox',{name:'Уже продано, но продажи ещё нет в WaySlate'})).toBeEnabled();
+    await sale.getByRole('button',{name:'Закрыть',exact:true}).click();
+    await worker.getByRole('button',{name:'Продажа на месте',exact:true}).click();
     await expect(sale.getByRole('button',{name:'Записать продажу'})).toBeDisabled();
     await sale.getByRole('checkbox',{name:'Уже продано, но продажи ещё нет в WaySlate'}).check();
     await sale.getByLabel('Имя клиента').fill('Учебная продажа');
@@ -111,4 +116,48 @@ test('загрузка по согласованию, прошлая прода�
     await page.getByRole('button',{name:'Уточнить остаток на борту'}).click();
     await expect(correction.getByLabel('Пустая тара на борту, шт.')).toHaveValue('70');
   }finally{await desk.close();}
+});
+
+test('запоздавшая отметка о прочтении не закрывает новое уведомление о том же заказе',async({page})=>{
+  let version=1;
+  const seenOrder={order_id:33,version,kind:'assigned'};
+  let releaseRead;
+  const holdRead=new Promise(resolve=>{releaseRead=resolve;});
+  await page.route('**/api/day?*',async route=>{
+    const response=await route.fetch();
+    const data=await response.json();
+    data.order_updates=[{...seenOrder,version,kind:version===1?'assigned':'edited'}];
+    await route.fulfill({response,json:data});
+  });
+  await page.route('**/api/orders/33/read-update',async route=>{
+    await holdRead;
+    await route.fulfill({json:{ok:true}});
+  });
+  try{
+    await page.goto('/?view=shift');
+    await page.getByLabel('Электронная почта').fill('driver1@farvater.test');
+    await page.getByLabel('Пароль',{exact:true}).fill(password);
+    await page.getByRole('button',{name:'Войти',exact:true}).click();
+    const popup=page.locator('.driver-order-popup');
+    const notice=page.getByRole('region',{name:'Изменения заказов'});
+    await expect(popup).toContainText('Оператор добавил в рейс заказ №33');
+    const acknowledgement=page.waitForRequest(request=>request.url().endsWith('/orders/33/read-update'));
+    await notice.getByRole('button',{name:'Отметить прочитанным'}).click();
+    expect((await acknowledgement).postDataJSON()).toEqual({version:1});
+
+    version=2;
+    await page.getByRole('button',{name:'Обновить данные'}).click();
+    await expect(popup).toContainText('Оператор изменил заказ №33');
+    releaseRead();
+    await expect(notice.getByRole('button',{name:'Отметить прочитанным'})).toBeEnabled();
+    await expect(popup).toContainText('Оператор изменил заказ №33');
+    await page.getByText('Уведомления',{exact:true}).click();
+    await page.getByRole('checkbox',{name:'Показывать всплывающие уведомления'}).uncheck();
+    version=3;
+    await page.reload();
+    await expect(notice).toContainText('Оператор изменил заказ №33');
+    await page.getByText('Уведомления',{exact:true}).click();
+    await expect(page.getByRole('checkbox',{name:'Показывать всплывающие уведомления'})).not.toBeChecked();
+    await expect(popup).toHaveCount(0);
+  }finally{releaseRead();}
 });

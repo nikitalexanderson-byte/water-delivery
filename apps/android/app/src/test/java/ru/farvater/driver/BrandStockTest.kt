@@ -26,6 +26,20 @@ class BrandStockTest {
         assertTrue(saleOptions(catalog, stock, reserved + OrderItem(1, "А", 1, 15000)).isEmpty())
     }
 
+    @Test fun activeTripCanRecordAnEarlierSaleWithNoFreeWater() {
+        val day = Day.parse(JSONObject("""{
+            "shifts":[],"orders":[],"reports":[],
+            "products":[{"id":1,"name":"А","water_price":15000}],
+            "trips":[{"id":7,"number":1,"status":"active","planned_water":0,"stock_revision":32,
+                "stock_items":[{"product_id":1,"name":"А","planned_water":0,"water_left":0}]}]
+        }"""))
+        val trip = day.trips.single()
+        assertEquals(32, trip.stockRevision ?: 0)
+        assertTrue(day.sales(trip).isEmpty())
+        assertTrue(day.canRecordSale(trip))
+        assertFalse(day.canRecordSale(trip.copy(stockRevision = null)))
+    }
+
     @Test fun settlementKeepsRetiredBrandAndCombinesBothTrips() {
         val retired = StockItem(3, "Архивная вода", 2, 1)
         val rows = brandCounts(catalog, stock + retired + stock.take(1), loading = false)

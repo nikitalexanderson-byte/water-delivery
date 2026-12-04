@@ -415,7 +415,7 @@ private fun DriverWorkspace(model: DriverModel) {
             val tripId = if (existing) point?.tripId else objectId
             val trip = day?.trips?.find { it.id == tripId }
             if (trip != null)
-                SaleDialog(point, day.sales(trip), model.shellPrice, day.pumpPrice, dismiss, !locked, serverError) { body ->
+                SaleDialog(point, trip, day.sales(trip), day.products, model.shellPrice, day.pumpPrice, dismiss, !locked, serverError) { body ->
                     model.write(
                         "trips/${trip.id}/sale",
                         body,

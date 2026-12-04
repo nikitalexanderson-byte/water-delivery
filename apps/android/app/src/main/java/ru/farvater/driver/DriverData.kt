@@ -47,6 +47,7 @@ internal data class Trip(
     val waterLeft: Int, val collected: Int, val startedAt: Int?, val stock: List<StockItem>, val base: MapBase? = null,
     val approvedLoad: Map<Int, Int> = emptyMap(), val loadReviewStatus: String? = null, val reviewedWater: Int? = null,
     val pumpSales: List<PumpSale> = emptyList(), val saleGroups: List<SaleGroup> = emptyList(),
+    val stockRevision: Int? = null,
 )
 
 internal data class PumpSale(val address: String, val quantity: Int, val amount: Long, val paid: Boolean,
@@ -94,6 +95,8 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
         val reserved = stops.filter { it.tripId == trip.id && it.status == "assigned" }.flatMap { it.items }
         return saleOptions(products, trip.stock, reserved)
     }
+    fun canRecordSale(trip: Trip): Boolean =
+        sales(trip).isNotEmpty() || (trip.stockRevision != null && products.isNotEmpty())
     companion object {
         fun parse(data: JSONObject): Day {
             val shift = data.getJSONArray("shifts").optJSONObject(0)?.let {
@@ -121,6 +124,7 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
                             row.text("payment_method") == "bank")
                     }.orEmpty(),
                     saleGroups = it.optJSONArray("sale_groups")?.mapObjects(SaleGroup::parse).orEmpty(),
+                    stockRevision = it.optInt("stock_revision").takeIf { value -> value > 0 },
                 )
             }.sortedBy { it.number }
             val stops = data.getJSONArray("orders").mapObjects {
