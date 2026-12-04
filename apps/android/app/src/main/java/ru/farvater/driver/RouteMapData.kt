@@ -140,6 +140,11 @@ internal fun yandexRoutes(base: MapBase, stops: JSONArray): List<YandexLink> {
 
 internal const val MAP_URL = "https://map.farvater.invalid/route-map/index.html"
 
+internal fun mapOrderId(url: String, allowed: Set<Int>): Int? {
+    val prefix = MAP_URL.substringBeforeLast('/') + "/open-order/"
+    return url.removePrefix(prefix).toIntOrNull()?.takeIf { it in allowed && url == prefix + it }
+}
+
 internal fun bundledMapAsset(url: String): String? {
     val uri = runCatching { URI(url) }.getOrNull() ?: return null
     if (uri.scheme != "https" || uri.rawAuthority != "map.farvater.invalid") return null

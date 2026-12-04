@@ -1068,7 +1068,10 @@ test('Согласование загрузки возвращает лишни�
 
     const updated=await snapshot();
     assert.deepEqual(updated.trips.map(t=>t.planned_water),[100,100]);
-    assert.equal(updated.orders.find(o=>o.id===excess.id).status,'pending');
+    const deferredOrder=updated.orders.find(o=>o.id===excess.id);
+    assert.equal(deferredOrder.status,'pending');
+    const notice=(await day('driver1',date)).order_updates.find(item=>item.order_id===excess.id);
+    assert.deepEqual([notice.kind,notice.version],['removed',deferredOrder.version]);
     const suggestions=()=>success(http('GET','/plan-suggestions?date='+date,'operator'));
     assert.ok((await suggestions()).unassigned.some(o=>o.order_id===excess.id));
     const duty=await post('operator','/shifts',{date,driver_id:accounts.driver2.user.id,vehicle_id:vehicles[1].id,
@@ -1080,6 +1083,7 @@ test('Согласование загрузки возвращает лишни�
     assert.equal((await snapshot()).orders.find(o=>o.id===excess.id).status,'pending');
     await post('operator','/plan',{date,order_id:excess.id,shift_id:duty.id,version:option.version,suggested_trip:option.trip_number});
     assert.equal((await snapshot()).orders.find(o=>o.id===excess.id).shift_id,duty.id);
+    assert.equal((await day('driver2',date)).order_updates.find(item=>item.order_id===excess.id)?.kind,'assigned');
     await post('driver1',start,{...input,actual_start:480});
     assert.equal((await day('driver1',date)).trips[0].water_left,100);
   }finally{now=initial;}

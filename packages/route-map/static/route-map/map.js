@@ -72,6 +72,11 @@
     if(stop.phone && /^[+0-9 ()-]+$/.test(stop.phone)){
       const link=txt('a',stop.phone);link.href='tel:'+stop.phone.replace(/[^+0-9]/g,'');root.append(link);
     }
+    if(data.nativeOrderLinks&&/^[1-9]\d*$/.test(String(stop.id))){
+      const link=txt('a','Открыть заказ №'+stop.id);
+      link.href='./open-order/'+stop.id;
+      const row=document.createElement('p');row.append(link);root.append(row);
+    }
     return root;
   }
   function line(points,color,emphasis,roadId){

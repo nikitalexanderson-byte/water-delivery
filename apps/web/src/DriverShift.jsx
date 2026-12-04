@@ -277,7 +277,7 @@ function Settlement({report}) {
 }
 
 function orderUpdateTitle(update) {
-  const action={assigned:'добавил в рейс заказ',removed:'перенёс в другой рейс заказ',
+  const action={assigned:'добавил в рейс заказ',removed:'снял с рейса заказ',
     cancelled:'отменил заказ',rescheduled:'перенёс на другую дату заказ'}[update.kind]??'изменил заказ';
   return `Оператор ${action} №${update.order_id}`;
 }

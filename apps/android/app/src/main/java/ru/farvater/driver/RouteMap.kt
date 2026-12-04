@@ -41,6 +41,8 @@ private class RouteMapClient(private val ctx: Context, private val failure: (Str
     WebViewClient() {
     @Volatile var tiles = false
     var phones = emptySet<String>()
+    var orderIds = emptySet<Int>()
+    var openOrder: (Int) -> Unit = {}
     var payload = ""
     private var rendered = ""
     private var renderedHeight = 0
@@ -103,6 +105,8 @@ private class RouteMapClient(private val ctx: Context, private val failure: (Str
             val known = phones.firstOrNull { requested.isNotEmpty() && digits(it) == requested }
             if (known != null && !openDialApp(ctx, known)) failure("Откройте телефон и наберите $known.")
         }
+        if (req.isForMainFrame && req.hasGesture())
+            mapOrderId(req.url.toString(), orderIds)?.let(openOrder)
         return true
     }
 
@@ -136,8 +140,13 @@ private class RouteMapClient(private val ctx: Context, private val failure: (Str
 }
 
 @Composable
-internal fun RouteMap(payload: String, tiles: Boolean, phones: Set<String>) {
+internal fun RouteMap(payload: String, tiles: Boolean, phones: Set<String>, orderIds: Set<Int> = emptySet(),
+    openOrder: (Int) -> Unit = {}) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val select: (Int) -> Unit = { id ->
+        expanded = false
+        openOrder(id)
+    }
     val height = (LocalConfiguration.current.screenHeightDp * 0.52f).coerceIn(240f, 490f).dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         TextButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -153,18 +162,20 @@ internal fun RouteMap(payload: String, tiles: Boolean, phones: Set<String>) {
                         IconButton(onClick = { expanded = false }) { Symbol(Mark.Back, "Свернуть карту") }
                         Heading("Карта рейсов")
                     }
-                    RouteMapView(payload, tiles, phones, Modifier.fillMaxWidth().weight(1f))
+                    RouteMapView(payload, tiles, phones, orderIds, select, Modifier.fillMaxWidth().weight(1f))
                 }
             }
         }
     } else {
-        RouteMapView(payload, tiles, phones, Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(16.dp)))
+        RouteMapView(payload, tiles, phones, orderIds, select,
+            Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(16.dp)))
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
-private fun RouteMapView(payload: String, tiles: Boolean, phones: Set<String>, modifier: Modifier) {
+private fun RouteMapView(payload: String, tiles: Boolean, phones: Set<String>, orderIds: Set<Int>,
+    openOrder: (Int) -> Unit, modifier: Modifier) {
     var error by remember { mutableStateOf("") }
     Column(modifier) {
     AndroidView(
@@ -204,6 +215,8 @@ private fun RouteMapView(payload: String, tiles: Boolean, phones: Set<String>, m
         update = { view ->
             val client = view.tag as RouteMapClient
             client.phones = phones
+            client.orderIds = orderIds
+            client.openOrder = openOrder
             client.tiles = tiles
             client.payload = payload
             client.render(view)

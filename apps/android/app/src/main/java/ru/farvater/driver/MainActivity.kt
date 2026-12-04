@@ -33,7 +33,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.filter
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -183,12 +183,18 @@ private fun DriverWorkspace(model: DriverModel) {
     val next = day?.focus(model.date == model.today)
     val locked = model.busy || model.offline || model.pending != null
     val stop = day?.stops?.find { it.id == detail }
+    val today = model.date == model.today
+    val activeStopTrip = stop?.let { day.activeStopTrip(it, today) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val orderSnackbar = remember { SnackbarHostState() }
-    LaunchedEffect(model, orderSnackbar) {
-        snapshotFlow { model.orderPopup }.filterNotNull().collectLatest { text ->
+    LaunchedEffect(model, orderSnackbar, model.orderPopups) {
+        if (!model.orderPopups) {
+            orderSnackbar.currentSnackbarData?.dismiss()
+            return@LaunchedEffect
+        }
+        snapshotFlow { model.orderPopup }.filter { it.isNotEmpty() }.collectLatest { updates ->
             model.consumeOrderPopup()
-            orderSnackbar.showSnackbar(text)
+            orderSnackbar.showSnackbar(updates.singleOrNull()?.title ?: "Новые изменения заказов · ${updates.size}")
         }
     }
     AutomaticTripTracking(model.trackingAccount, model.activeTrackingTrip)
@@ -300,7 +306,7 @@ private fun DriverWorkspace(model: DriverModel) {
                         )
                     }
                 }
-            else if (next?.kind == "point" && next.id == stop.id) {
+            else if (activeStopTrip != null && stop.status == "assigned") {
                 Surface(color = MaterialTheme.colorScheme.surface) {
                     Box(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -349,7 +355,7 @@ private fun DriverWorkspace(model: DriverModel) {
                         Feedback("Нет связи. Показана последняя загруженная смена.", true)
                     if (model.message.isNotBlank() && (!model.offline || !model.failed))
                         Feedback(model.message, model.failed)
-                    day?.orderUpdates?.distinctBy { it.orderId }?.forEach { update ->
+                    day?.orderUpdates?.forEach { update ->
                         CardBlock {
                             Heading(update.title)
                             if (day.stops.any { it.id == update.orderId })
@@ -360,14 +366,14 @@ private fun DriverWorkspace(model: DriverModel) {
                         }
                     }
                     when {
-                        stop != null -> PointView(stop, day, next, locked, ::open) {
+                        stop != null -> PointView(stop, day, next, activeStopTrip, locked, ::open) {
                             model.write("orders/${stop.id}/arrive", json("version" to stop.version), "Прибытие отмечено.")
                         }
                         tab == Tab.Account -> AccountView(model) { open("password", 0) }
                         tab == Tab.Shift -> ShiftView(model, day, next, locked, ::runNext)
-                        tab == Tab.Route -> RouteView(day, next, model.mapBase, model.roads, locked,
-                            newSale = { open("new_sale", it) }) { detail = it }
-                        else -> InventoryView(day, locked) { open("new_sale", it) }
+                        tab == Tab.Route -> RouteView(day, next, model.mapBase, model.roads, today, locked,
+                            run = ::runNext) { detail = it }
+                        else -> InventoryView(day, today, locked) { open("new_sale", it) }
                     }
                     Spacer(Modifier.height(2.dp))
                 }

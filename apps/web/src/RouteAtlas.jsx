@@ -203,6 +203,7 @@ export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo,drive
           {canStart&&<button className="primary" onClick={()=>onDriverAction('start',trip)}>Проверить загрузку и выехать</button>}
           {tripStarted&&!next&&<button className="primary" onClick={()=>onDriverAction('return',trip)}>Отметить возврат</button>}
           {tripStarted&&<button onClick={()=>onDriverAction('sale',trip)}>Продажа на месте</button>}
+          {tripStarted&&<button onClick={()=>onDriverAction('pump-sale',trip)}>Продажа помпы</button>}
           {next&&!next.arrived&&<StopNavigation address={next.address} lat={next.lat} lon={next.lon}/>}
           {tripStarted&&!next&&<StopNavigation address={depot.label} lat={depot.lat} lon={depot.lon}/>}
         </div>

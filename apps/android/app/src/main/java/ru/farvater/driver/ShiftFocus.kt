@@ -5,6 +5,9 @@ internal data class ShiftFocus(val kind: String, val id: Int = 0)
 internal fun Day.canEditCrew() = shift?.status in setOf("pending", "confirmed") &&
     trips.all { it.status == "planned" && it.startedAt == null }
 
+internal fun Day.activeStopTrip(stop: Stop, today: Boolean): Trip? =
+    trips.firstOrNull { today && !stop.onSite && it.id == stop.tripId && it.status == "active" }
+
 internal fun Day.focus(today: Boolean): ShiftFocus {
     val shift = shift ?: return ShiftFocus("absent")
     if (shift.status == "closed") return ShiftFocus("report")

@@ -88,7 +88,7 @@ internal data class Report(
 internal data class OrderUpdate(val orderId: Int, val version: Int, val kind: String = "edited") {
     val title: String get() = when (kind) {
         "assigned" -> "Оператор добавил в рейс заказ №$orderId"
-        "removed" -> "Оператор перенёс заказ №$orderId в другой рейс"
+        "removed" -> "Оператор снял с рейса заказ №$orderId"
         "cancelled" -> "Оператор отменил заказ №$orderId"
         "rescheduled" -> "Оператор перенёс на другую дату заказ №$orderId"
         else -> "Оператор изменил заказ №$orderId"
@@ -166,7 +166,7 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
             }.orEmpty().sortedBy { it.id }
             val updates = data.optJSONArray("order_updates")?.mapObjects {
                 OrderUpdate(it.getInt("order_id"), it.getInt("version"), it.optString("kind", "edited"))
-            }.orEmpty()
+            }.orEmpty().groupBy { it.orderId }.values.map { versions -> versions.maxBy { it.version } }
             return Day(shift, trips, stops, report, products, updates,
                 data.optLong("pump_price", -1).takeIf { it > 0 })
         }

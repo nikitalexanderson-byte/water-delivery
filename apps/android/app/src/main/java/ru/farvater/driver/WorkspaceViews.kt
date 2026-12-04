@@ -157,7 +157,7 @@ internal fun ShiftView(
         }
         if (trip?.status == "active")
             NewSaleAction(day, trip, locked) { run(ShiftFocus("new_sale", trip.id)) }
-        if (shift.status == "active") {
+        if (model.date == model.today && shift.status == "active") {
             day.trips.filter { it.status == "active" || it.status == "returned" }.forEach { pumpTrip ->
                 CardBlock {
                     OutlinedButton(onClick = { run(ShiftFocus("pump-sale", pumpTrip.id)) }, enabled = !locked,
@@ -286,6 +286,7 @@ internal fun PointView(
     stop: Stop,
     day: Day,
     next: ShiftFocus?,
+    activeStopTrip: Trip?,
     locked: Boolean,
     open: (String, Int) -> Unit,
     arrived: () -> Unit,
@@ -363,7 +364,7 @@ internal fun PointView(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         PairLine(if (stop.bank) "Безналичные" else "Наличные", money(stop.total))
     }
-    if (current) {
+    if (activeStopTrip != null && stop.status == "assigned") {
         if (!stop.arrived) OutlinedButton(
             onClick = arrived, enabled = !locked,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -387,9 +388,9 @@ internal fun PointView(
             }
         }
     if (
-        trip.status == "active" &&
-            (current || stop.status == "delivered") &&
-            day.canRecordSale(trip)
+        activeStopTrip != null &&
+            stop.status in setOf("assigned", "delivered") &&
+            day.canRecordSale(activeStopTrip)
     )
         TextButton(
             onClick = { open("sale", stop.id) },
@@ -415,7 +416,7 @@ internal fun NewSaleAction(day: Day, trip: Trip, locked: Boolean, click: () -> U
 }
 
 @Composable
-internal fun InventoryView(day: Day?, locked: Boolean, newSale: (Int) -> Unit) {
+internal fun InventoryView(day: Day?, today: Boolean, locked: Boolean, newSale: (Int) -> Unit) {
     Heading("Остатки и деньги", true)
     if (day == null || day.trips.isEmpty()) {
         CardBlock {
@@ -443,7 +444,7 @@ internal fun InventoryView(day: Day?, locked: Boolean, newSale: (Int) -> Unit) {
             val rows = trip.stock.filter { it.planned > 0 || it.left > 0 }
             rows.forEach { PairLine(it.name, "${if(planned)it.planned else it.left} бут.") }
             if (!planned) PairLine("Собрано пустой тары", "${trip.collected} шт.")
-            if (trip.status == "active") NewSaleAction(day, trip, locked) { newSale(trip.id) }
+            if (today && trip.status == "active") NewSaleAction(day, trip, locked) { newSale(trip.id) }
             if (trip.saleGroups.isNotEmpty()) {
                 HorizontalDivider()
                 Text("Продажи на месте", fontWeight = FontWeight.SemiBold)

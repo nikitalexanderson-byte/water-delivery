@@ -115,11 +115,13 @@ export async function decideTripLoad(tx,user,id,input,config,now){
     ensure(deferred.length===input.deferred.length&&deferred.every((order,index)=>
       order.id===input.deferred[index].id&&order.version===input.deferred[index].version),
     'Заказы рейса изменились. Обновите маршруты и проверьте список');
-    await tx.query(`UPDATE orders SET status='pending',trip_id=NULL,position=NULL,eta=NULL,reason=NULL,
-      version=version+1,load_deferred=true WHERE id=ANY($1::int[])`,[deferred.map(o=>o.id)]);
+    const removed=await rows(tx,`UPDATE orders SET status='pending',trip_id=NULL,position=NULL,eta=NULL,reason=NULL,
+      version=version+1,load_deferred=true WHERE id=ANY($1::int[]) RETURNING id,version`,[deferred.map(o=>o.id)]);
     await tx.query('UPDATE trips SET approved_load=$2,load_review=$3 WHERE id=$1',
       [id,JSON.stringify(review.items),JSON.stringify({id:review.id,status:'approved',water:review.water})]);
     await rebuildAfterRemoval(tx,trip.shift_id,id,config,now);
+    const shift=day.shifts.find(s=>s.id===trip.shift_id);
+    for(const order of removed)await notifyDriver(tx,user,shift.driver_id,order.id,date,order.version,'removed');
     await audit(tx,user,'trip.load_approved',id,{water:review.water,deferred:deferred.map(o=>o.id)});
     return {deferred:deferred.length};
   }
@@ -276,7 +278,7 @@ async function editOrder(tx,user,order,data,config,now){
     await rebuildAfterRemoval(tx,order.shift_id,order.trip_id,config,now);
   }
   if(order.driver_id){
-    await notifyDriver(tx,user,order.driver_id,order.id,order.date,updated.version,'edited');
+    await notifyDriver(tx,user,order.driver_id,order.id,order.date,updated.version,keepAssignment?'edited':'removed');
   }
   await audit(tx,user,'order.edited',order.id,{changed,previous_version:order.version,previous_trip_id:order.trip_id,
     previous_total:order.total,total:updated.total});

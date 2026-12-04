@@ -43,16 +43,16 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
 
     var orderPopups by mutableStateOf(appearance.getBoolean("order_popups", true))
         private set
-    var orderPopup by mutableStateOf<String?>(null)
+    var orderPopup by mutableStateOf<List<OrderUpdate>>(emptyList())
         private set
 
     fun chooseOrderPopups(enabled: Boolean) {
         appearance.edit().putBoolean("order_popups", enabled).apply()
         orderPopups = enabled
-        if (!enabled) orderPopup = null
+        if (!enabled) consumeOrderPopup()
     }
 
-    fun consumeOrderPopup() { orderPopup = null }
+    fun consumeOrderPopup() { orderPopup = emptyList() }
 
     fun previewSound() {
         if (soundsEnabled) sounds.play(OperationCue.Completed)
@@ -179,6 +179,7 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
         officeSession = null
         day = null
         pending = null
+        consumeOrderPopup()
         name = ""
         date = ""
         today = ""
@@ -276,7 +277,7 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
             if (fresh.isNotEmpty()) {
                 fresh.forEach { seen.put(it.orderId.toString(), it.version) }
                 store.put(key, json("date" to selected, "versions" to seen))
-                if (orderPopups) orderPopup = if (fresh.size == 1) fresh.first().title else "Новые изменения заказов · ${fresh.size}"
+                if (orderPopups) orderPopup = fresh
             }
         }
         if (announceChanges && updatedDay.orderUpdates.isEmpty() && oldDay != null && updatedDay.shift?.published == true &&

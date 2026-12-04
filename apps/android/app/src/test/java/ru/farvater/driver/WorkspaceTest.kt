@@ -49,7 +49,32 @@ class WorkspaceTest {
     fun choosesOnlyTheNextOpenStop() {
         val d = day(stops = listOf(stop(1, "delivered"), stop(2, "assigned"), stop(3, "assigned")))
         assertEquals(ShiftFocus("point", 2), d.focus(true))
+        assertEquals(trip, d.activeStopTrip(d.stops.last(), true))
+        assertNull(d.activeStopTrip(d.stops.last(), false))
+        assertNull(d.activeStopTrip(d.stops.last().copy(onSite = true), true))
+        assertNull(d.copy(trips = listOf(trip.copy(status = "planned"))).activeStopTrip(d.stops.last(), true))
         assertEquals(ShiftFocus("return", 7), d.copy(stops = listOf(stop(1, "failed"))).focus(true))
+    }
+
+    @Test
+    fun keepsOnlyTheNewestNotificationForEachOrder() {
+        val data = JSONObject("""{"shifts":[],"trips":[],"orders":[],"reports":[],"order_updates":[
+            {"order_id":6,"version":3,"kind":"removed"},
+            {"order_id":6,"version":3,"kind":"removed"},
+            {"order_id":8,"version":1,"kind":"assigned"},
+            {"order_id":6,"version":2,"kind":"assigned"}]}""")
+        val updates = Day.parse(data).orderUpdates
+        assertEquals(listOf(OrderUpdate(6, 3, "removed"), OrderUpdate(8, 1, "assigned")), updates)
+        assertEquals("Оператор снял с рейса заказ №6", updates[0].title)
+    }
+
+    @Test
+    fun mapOrderLinksOpenOnlyStopsShownOnTheMap() {
+        val prefix = MAP_URL.substringBeforeLast('/') + "/open-order/"
+        assertEquals(17, mapOrderId(prefix + "17", setOf(17)) ?: 0)
+        assertNull(mapOrderId(prefix + "18", setOf(17)))
+        assertNull(mapOrderId(prefix + "17?external=true", setOf(17)))
+        assertNull(mapOrderId("https://example.test/route-map/open-order/17", setOf(17)))
     }
 
     @Test

@@ -41,7 +41,7 @@ test('загрузка по согласованию, прошлая прода�
   await post('/plan',{date:today,order_id:extra.id,shift_id:shift.id});
   const setup=await request.patch('/api/pump-price',{headers:manager,data:{unit_price:60000}});
   expect(setup.ok()).toBeTruthy();
-  const desk=await browser.newContext();
+  const desk=await browser.newContext({viewport:{width:393,height:873},hasTouch:true,isMobile:true});
   try{
     const worker=await desk.newPage();
     await worker.goto('/?view=shift');
@@ -64,6 +64,7 @@ test('загрузка по согласованию, прошлая прода�
     await expect(review).toBeHidden();
     await worker.getByRole('button',{name:'Обновить данные'}).click();
     await expect(worker.getByText('Оператор согласовал загрузку 10 бут.')).toBeVisible();
+    await expect(worker.getByRole('region',{name:'Изменения заказов'})).toContainText('Оператор снял с рейса заказ №'+extra.id);
     await worker.getByRole('button',{name:'Проверить загрузку и выехать'}).click();
     await expect(load.getByLabel(/фактически загружено/)).toHaveValue('10');
     await load.getByLabel('Фактическое время выезда').fill('08:00');
@@ -95,12 +96,16 @@ test('загрузка по согласованию, прошлая прода�
     expect(driverDay.trips[0]).toMatchObject({water_left:30,empty_collected:3});
     expect(driverDay.trips[0].pump_sales[0]).toMatchObject({quantity:1,amount:60000,paid:true});
 
-    await worker.getByRole('button',{name:'Продажа помпы',exact:true}).click();
+    const navigation=worker.getByRole('navigation',{name:'Основные разделы'});
+    await navigation.getByRole('button',{name:'Карта рейсов',exact:true}).click();
+    await worker.getByRole('region',{name:'Действия по рейсу'}).getByRole('button',{name:'Продажа помпы',exact:true}).click();
     const pump=worker.getByRole('dialog',{name:'Продажа помпы'});
     await pump.getByLabel('Адрес продажи').fill('Учебный проезд, 22');
     await expect(pump.getByLabel('Цена за помпу, ₽')).toHaveValue('600');
     await pump.getByLabel('Получена ли оплата').selectOption('yes');
     await pump.getByRole('button',{name:'Записать продажу'}).click();
+    await expect(pump).toBeHidden();
+    await navigation.getByRole('button',{name:'Смена',exact:true}).click();
     await expect(worker.getByRole('region',{name:'Продажи помп'})).toContainText('Учебный проезд, 22');
     await page.getByRole('button',{name:'Обновить данные'}).click();
     await page.getByRole('button',{name:/Экспедитор сверки.*ГАЗель для сверки/}).click();
