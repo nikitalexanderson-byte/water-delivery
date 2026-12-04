@@ -4,6 +4,7 @@ import { minuteText, orderStates, toMinutes } from './api';
 import {Basket,initialBasket} from './Basket';
 import {CustomerPicker} from './CustomerPicker';
 import {AddressMap} from './AddressMap';
+import {StopNavigation} from './StopNavigation';
 
 function fieldChange(update, key, checkbox = false) {
   return e => update(key, checkbox ? e.target.checked : e.target.value);
@@ -174,7 +175,7 @@ export function Journal({day,onOpen,onRoutes}) {
       <button onClick={onRoutes}>Перейти к маршрутам <Icon name="arrow"/></button></section></aside>
     </div></>;
 }
-export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, send, close, saved, repeat, edit }) {
+export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, send, close, saved, repeat, edit, driverActions }) {
   const [opened]=useState(order);
   const o=editable?opened:order;
   const [newShift,setNewShift]=useState('');
@@ -199,6 +200,7 @@ export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, sen
     ['Новая тара',<span className="measure">{o.new_shells} × {money(o.shell_price)}</span>],['Итого',<strong className="measure">{money(o.total)}</strong>],['Оплата',o.payment_method==='bank'?'Безналичный расчёт · '+o.company:'Наличные'],['Адрес проверен',o.address_verified?'Да':'Требует проверки'],['Экспедитор',shift?.driver_name],['Рейс',trip?.number],['Этаж',o.floor],['КПП',o.checkpoint?'Нужен пропуск':null],['Высота въезда',o.height_limit_mm?o.height_limit_mm/1000+' м':null],['Инструкции',o.note],['Причина в очереди',o.reason]];
   rows.push(['Источник',o.origin==='on_site'?'Продажа у клиента':null],['Причина срыва',o.failure_reason]);
   if(o.arrived_at)rows.push(['Прибытие','Экспедитор отметил прибытие']);
+  else if(!editable&&o.status==='assigned'&&o.eta!=null)rows.push(['Расчётное прибытие',minuteText(o.eta)]);
   rows.push(['Дополнительный телефон',o.alt_phone],['Парковка',o.parking_minutes?o.parking_minutes+' мин':null],['Тележка',o.has_cart?'Есть':null],
     ['Согласован досрочный приезд',o.can_deliver_today?o.early_delivery_date:null],['Подъезд',o.entrance],['Квартира или офис',o.unit],
     ['Домофон и код',o.intercom],['Как войти или подъехать',o.access_instructions],['Платный въезд',o.paid_entry?'Да':null]);
@@ -224,6 +226,12 @@ export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, sen
   }
   return <Dialog title={'Заказ №'+o.id} close={()=>{if(!busy) close();}}><div className="detail-body"><p className="row" style={{marginBlock:'12px'}}><Status status={o.status}/></p>
     <dl className="detail-list">{rows.filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>
+    {!editable&&o.status==='assigned'&&<div className="actions driver-contact">
+      <StopNavigation address={o.address} lat={o.latitude} lon={o.longitude}/>
+      {[[o.phone,'Позвонить клиенту'],[o.alt_phone,'Позвонить по дополнительному номеру']].filter(([phone])=>phone).map(([phone,label])=>
+        <a key={label} href={'tel:'+phone.replace(/[^+0-9]/g,'')}>{label}</a>)}
+    </div>}
+    {driverActions}
     {canEdit&&!mode&&<p className="edit-action"><button className="primary" disabled={busy} onClick={()=>edit(o)}>Редактировать заказ</button></p>}
     {canPlan&&o.status==='assigned'&&trip?.status==='planned'&&!mode&&<details className="change-shift"><summary>Сменить экспедитора</summary>
       {alternatives.length?<form className="actions" onSubmit={reassign}><Field label="Другая подтверждённая смена"><select required value={newShift} onChange={e=>setNewShift(e.target.value)}><option value="">Выберите экспедитора</option>{alternatives.map(s=><option key={s.id} value={s.id}>{s.driver_name} · {minuteText(s.start_min)}–{minuteText(s.end_min)}</option>)}</select></Field>

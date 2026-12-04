@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Icon,Empty,Dialog} from './ui';
 import {minuteText} from './api';
 import {RoadLeg,RoadSummary,useRoadRoutes} from './RoadRoutes';
+import {StopNavigation} from './StopNavigation';
 import exampleTrips from '../../../packages/route-map/static/route-map/example.json';
 import './route-atlas.css';
 
@@ -57,7 +58,8 @@ function liveRoutes(day){
   for(const order of day.orders){
     if(!order.trip_id||order.origin==='on_site'||order.status==='cancelled')continue;
     const point={id:String(order.id),position:order.position,address:order.address,name:order.name,phone:order.phone,
-      water:order.water,eta:order.eta,status:order.status,lat:order.latitude,lon:order.longitude};
+      water:order.water,eta:order.eta,status:order.status,arrived:order.arrived_at,paid:order.paid,
+      lat:order.latitude,lon:order.longitude};
     if(!stops.has(order.trip_id))stops.set(order.trip_id,[]);
     stops.get(order.trip_id).push(point);
   }
@@ -93,7 +95,7 @@ function useLivePositions(get,date){
   return status;
 }
 
-export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo}){
+export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo,driver=false,driverToday,onDriverAction,locationControls}){
   const [chosen,setChosen]=useState(null);
   const [point,setPoint]=useState(null);
   const [focusRequest,setFocusRequest]=useState(0);
@@ -104,6 +106,7 @@ export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo}){
   const [locatedAt,setLocatedAt]=useState(null);
   const [only,setOnly]=useState(false);
   const [listShown,setListShown]=useState(true);
+  const [listOnly,setListOnly]=useState(false);
   const [expanded,setExpanded]=useState(false);
   const closeMap=useCallback(()=>setExpanded(false),[]);
   const [theme,setTheme]=useState(document.documentElement.dataset.theme||'light');
@@ -114,7 +117,8 @@ export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo}){
   },[]);
   const actual=useMemo(()=>liveRoutes(day),[day]);
   const trips=demo?exampleTrips:actual;
-  const active=trips.find(t=>t.id===chosen)??trips[0];
+  const workRoute=driver&&!demo;
+  const active=trips.find(t=>t.id===chosen)??(workRoute?trips.find(t=>t.status==='active'):null)??trips[0];
   const selected=active?.stops.find(s=>s.id===point);
   const shown=useMemo(()=>only&&active?[active]:trips,[only,active,trips]);
   const tracking=useLivePositions(get,demo?null:date);
@@ -129,7 +133,8 @@ export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo}){
   const incoming=new Map((road?.legs??[]).map(leg=>[String(leg.to_id),leg]));
   const positions=new Map(active?.stops.map(stop=>[stop.id,stop.position]));
   const stops=useMemo(()=>shown.flatMap(t=>t.stops),[shown]);
-  const preferScheme=stops.length>0&&stops.every(s=>!validPoint(s));
+  const missingPoints=stops.filter(s=>!validPoint(s)).length;
+  const preferScheme=missingPoints>0&&(workRoute||missingPoints===stops.length);
   const payload=useMemo(()=>({trips:shown,roads,base,activeTripId:active?.id??null,focusedStopId:selected?.id??null,
     focusRequest,location,tracked,locationRequest,theme,preferScheme,tilesEnabled:config.map_tiles_enabled===true}),
     [shown,roads,base,active,selected,focusRequest,location,tracked,locationRequest,theme,preferScheme,config.map_tiles_enabled]);
@@ -137,7 +142,7 @@ export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo}){
     if(!trips.find(t=>t.id===trip)?.stops.some(s=>s.id===id))return;
     setChosen(trip);setPoint(id);setFocusRequest(n=>n+1);
   },[trips]);
-  function changeDemo(){setDemo(!demo);setChosen(null);setPoint(null);setOnly(false);setListShown(true);}
+  function changeDemo(){setDemo(!demo);setChosen(null);setPoint(null);setOnly(false);setListOnly(false);setListShown(true);}
   function locate(){
     if(!window.isSecureContext){setLocationError('Для геолокации откройте WaySlate через HTTPS или на localhost.');return;}
     if(!navigator.geolocation){setLocationError('Этот браузер не поддерживает геолокацию.');return;}
@@ -156,18 +161,26 @@ export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo}){
   }
   const water=stops.reduce((total,s)=>total+s.water,0);
   const tripWater=active?.stops.reduce((sum,s)=>sum+s.water,0)??0;
-  const links=active?routeLinks(active,active.base??base):[];
+  const depot=active?.base??base;
+  const links=active?routeLinks(active,depot):[];
+  const trip=workRoute&&day.trips.find(t=>String(t.id)===active?.id);
+  const tripStarted=driverToday&&trip?.status==='active';
+  const next=tripStarted?active.stops.find(s=>s.status==='assigned'):null;
+  const canStart=driverToday&&trip?.status==='planned'&&
+    day.trips.find(t=>t.shift_id===trip.shift_id&&t.status!=='returned')?.id===trip.id&&
+    day.shifts.some(s=>s.id===trip.shift_id&&['confirmed','active'].includes(s.status));
+  const showList=active&&(listShown||listOnly);
   return <section className="atlas" aria-label="План рейсов на карте">
     <header className="atlas-summary">
       <div className="atlas-stats">{[['Рейсов',shown.length],['Точек',stops.length],['Вода',number.format(water)+' бут.'],['Вес воды',number.format(water*20)+' кг']].map(([label,value],i)=>
         <div key={label}><span>{label}</span><strong className={i>=2?'measure':undefined}>{value}</strong></div>)}</div>
       <div className="atlas-actions">
         <button onClick={changeDemo}>{demo?'Вернуться к рабочим рейсам':'Учебный пример'}</button>
-        <button disabled={locating} onClick={locate}><Icon name="pin"/>Моё местоположение</button>
+        {(!workRoute||!listOnly)&&<button disabled={locating} onClick={locate}><Icon name="pin"/>Моё местоположение</button>}
       </div>
     </header>
     {demo&&<p className="atlas-note" role="status">Учебный пример · девять районов Москвы. Для работы с заказами вернитесь к рабочим рейсам.</p>}
-      {!demo&&shown.some(t=>t.status==='active')&&<div className="atlas-live">
+      {!workRoute&&!demo&&shown.some(t=>t.status==='active')&&<div className="atlas-live">
         <strong>Геопозиции на рейсах</strong>
         {tracking.unavailable?<p className="sub">Связь с сервером прервана. Обновление повторится автоматически.</p>:tracked.length?
           <ul>{tracked.map(p=><li key={p.trip_id}>{p.driver_name} · {p.stale?'Последняя отметка':'В эфире'} в {locationTime.format(new Date(p.observed_at))}</li>)}</ul>:
@@ -177,43 +190,65 @@ export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo}){
         <label>Выбранный рейс<select value={active.id} onChange={e=>{setChosen(e.target.value);setPoint(null);}}>
           {trips.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select></label>
         <button aria-pressed={only} onClick={()=>setOnly(v=>!v)}>{only?'Показать все рейсы':'Только этот рейс'}</button>
-        <button aria-expanded={listShown} className="atlas-list-toggle" onClick={()=>setListShown(v=>!v)}>{listShown?'Скрыть список':'Показать список'}</button>
+        {workRoute?<div className="actions atlas-list-toggle" role="group" aria-label="Вид маршрута">
+          <button aria-pressed={!listOnly} onClick={()=>setListOnly(false)}>Карта</button>
+          <button aria-pressed={listOnly} onClick={()=>setListOnly(true)}>Список точек</button>
+        </div>:<button aria-expanded={listShown} className="atlas-list-toggle" onClick={()=>setListShown(v=>!v)}>{listShown?'Скрыть список':'Показать список'}</button>}
       </div>}
+      {(tripStarted||canStart)&&<section className="atlas-live atlas-next" aria-label="Действия по рейсу">
+        {next&&<><strong>Следующая точка</strong><p>{next.address} · {next.arrived?'прибытие отмечено':minuteText(next.eta)}</p></>}
+        {tripStarted&&!next&&<><strong>Возврат на базу</strong><p>{depot.label}</p></>}
+        <div className="actions">
+          {next&&<button className="primary" onClick={()=>onOpen(Number(next.id))}>Открыть следующую точку</button>}
+          {canStart&&<button className="primary" onClick={()=>onDriverAction('start',trip)}>Проверить загрузку и выехать</button>}
+          {tripStarted&&!next&&<button className="primary" onClick={()=>onDriverAction('return',trip)}>Отметить возврат</button>}
+          {tripStarted&&<button onClick={()=>onDriverAction('sale',trip)}>Продажа на месте</button>}
+          {next&&!next.arrived&&<StopNavigation address={next.address} lat={next.lat} lon={next.lon}/>}
+          {tripStarted&&!next&&<StopNavigation address={depot.label} lat={depot.lat} lon={depot.lon}/>}
+        </div>
+      </section>}
       <div className="atlas-location" role="status" aria-live="polite">
         {locating?'Определяем местоположение…':locationError}
         {!locating&&location&&<span>{locationError?' Последняя отметка':'Местоположение определено'} в {locationTime.format(locatedAt)} · точность <b className="measure">{number.format(Math.ceil(location.accuracy))} м</b></span>}
       </div>
-      {!active&&<Empty title="На этот день рейсов пока нет" detail="Распределите заказы в разделе «Маршруты» или откройте учебный пример."/>}
+      {!active&&<Empty title="На этот день рейсов пока нет" detail={workRoute?
+        (day.shifts.some(s=>!s.published)?'Маршрут на завтра публикуется с 18:00 по времени базы.':'Назначенные рейсы появятся здесь.'):
+        'Распределите заказы в разделе «Маршруты» или откройте учебный пример.'}/>}
       {active&&<RoadSummary road={road} retry={retry}/>}
-      {preferScheme&&<p className="atlas-note">Остановки без координат показаны на схеме в порядке объезда.</p>}
-      <div className={'atlas-work'+(active&&listShown?'':' atlas-wide')}>
-        {active&&listShown&&<aside className="atlas-list" aria-label="Остановки выбранного рейса">
+      {missingPoints>0&&!listOnly&&<p className="atlas-note">Точек без координат: {missingPoints}. Все остановки доступны в режиме «Схема».</p>}
+      <div className={'atlas-work'+(!showList||listOnly?' atlas-wide':'')+(listOnly?' atlas-list-only':'')}>
+        {showList&&<aside className="atlas-list" aria-label="Остановки выбранного рейса">
           <div className="atlas-trip"><h2>{active.label}</h2><p>{active.crew}</p>
             <strong>{active.stops.length} точ. · <span className="measure">{number.format(tripWater)} бут. · {number.format(tripWater*20)} кг</span></strong></div>
           <ol>{active.stops.map(s=><li key={s.id}>
             <button aria-pressed={selected?.id===s.id} onClick={()=>choosePoint(active.id,s.id)}>
               <span className="atlas-number" style={{backgroundColor:palette[active.colorIndex]}}>{s.position}</span>
               <span><strong>{s.address}</strong><small>{s.name} · <b className="measure">{s.water} бут.</b>{s.eta!=null?' · '+minuteText(s.eta):''}</small>
+                {workRoute&&(s.status!=='assigned'||s.arrived||next?.id===s.id)&&
+                  <small>{s.status==='delivered'?(s.paid?'Доставлено · оплачено':'Доставлено · без оплаты'):
+                    s.status==='failed'?'Доставка не состоялась':s.arrived?'Прибытие отмечено':'Следующая точка'}</small>}
                 {incoming.has(s.id)&&<RoadLeg leg={incoming.get(s.id)} from={incoming.get(s.id).from_id==='base'?'От базы':'От точки '+positions.get(String(incoming.get(s.id).from_id))}/>}</span>
             </button>
             {selected?.id===s.id&&<div className="atlas-stop-actions">{s.phone&&<a href={'tel:'+s.phone.replace(/[^+0-9]/g,'')}>{s.phone}</a>}
               {!demo&&<button onClick={()=>onOpen(Number(s.id))}>Заказ № {s.id}</button>}
+              {!demo&&driver&&s.status==='assigned'&&<StopNavigation address={s.address} lat={s.lat} lon={s.lon}/>}
               {!demo&&!validPoint(s)&&onEdit&&s.status==='assigned'&&['planned','active'].includes(active.status)&&
                 <button onClick={()=>onEdit(Number(s.id))}>Указать координаты</button>}</div>}
           </li>)}</ol>
           <div className="atlas-external">{incoming.has('base')&&<RoadLeg leg={incoming.get('base')} from="Возврат на базу"/>}
             {links.map(link=><a key={link.url} target="_blank" rel="noopener noreferrer" href={link.url}>{link.label} ↗</a>)}
             <small>{!links.length?'Для маршрута в Яндекс Картах укажите координаты остановок.':
-              !validPoint(base)?'В ссылку входят только остановки. Координаты базы не заданы.':'Маршрут начинается и заканчивается на базе.'}</small></div>
+              !validPoint(depot)?'В ссылку входят только остановки. Координаты базы не заданы.':'Маршрут начинается и заканчивается на базе.'}</small></div>
         </aside>}
-        <div className="atlas-map">
+        {!listOnly&&<div className="atlas-map">
           <div className="atlas-map-tools"><button type="button" aria-expanded={expanded} onClick={()=>setExpanded(true)}>
             <Icon name="expand"/>На весь экран
           </button></div>
           {expanded?<Dialog className="atlas-fullscreen" title="Карта рейсов" close={closeMap}>
             <MapFrame payload={payload} select={choosePoint} onEscape={closeMap}/>
           </Dialog>:<MapFrame payload={payload} select={choosePoint}/>}
-        </div>
+        </div>}
       </div>
+      {workRoute&&locationControls}
   </section>;
 }

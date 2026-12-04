@@ -234,7 +234,8 @@ test('экспедитор видит пять точек без координ�
   const orders=[];
   for(let i=1;i<=5;i++){
     const order=await post('/orders',{name:'Проверка экспедитора '+i,phone:'+70000000711',address:'Учебная остановка '+i,
-      address_verified:true,date:today,window_start:480,window_end:1080,water:1,water_price:13500,category:'retail',payment_method:'cash'});
+      alt_phone:'+70000000712',address_verified:true,date:today,window_start:480,window_end:1080,water:1,water_price:13500,
+      category:'retail',payment_method:'cash'});
     await post('/plan',{date:today,order_id:order.id,shift_id:shift.id});
     orders.push(order);
   }
@@ -242,9 +243,9 @@ test('экспедитор видит пять точек без координ�
     return (await request.get('/api/day?date='+today,{headers:driverHeaders})).json();
   }
   const trip=(await driverDay()).trips[0];
-  await post('/trips/'+trip.id+'/start',{actual_start:480,water:9},{...driverHeaders,'Idempotency-Key':crypto.randomUUID()});
 
-  const mobile=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const mobile=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,
+    permissions:['geolocation'],geolocation:{latitude:55.74,longitude:37.62,accuracy:11}});
   try{
     const worker=await mobile.newPage();
     await worker.goto('/?view=atlas');
@@ -257,6 +258,31 @@ test('экспедитор видит пять точек без координ�
     await worker.getByRole('button',{name:'На весь экран'}).click();
     await expect(map.locator('.stop-icon')).toHaveCount(5);
     await worker.getByRole('dialog',{name:'Карта рейсов'}).getByRole('button',{name:'Закрыть'}).click();
+    await worker.getByRole('button',{name:'Проверить загрузку и выехать'}).click();
+    const load=worker.getByRole('dialog',{name:'Начать рейс'});
+    await load.getByLabel('Фактическое время выезда').fill('08:00');
+    await load.getByLabel(/полные бутыли/).fill('9');
+    await load.getByRole('button',{name:'Начать рейс'}).click();
+    const current=worker.getByRole('region',{name:'Действия по рейсу'});
+    await expect(current).toContainText('Следующая точка');
+    await worker.getByRole('button',{name:'Список точек',exact:true}).click();
+    await expect(worker.locator('iframe[title="Карта с остановками рейсов"]')).toHaveCount(0);
+    await expect(worker.getByRole('complementary',{name:'Остановки выбранного рейса'}).locator('li')).toHaveCount(5);
+    await worker.getByRole('group',{name:'Вид маршрута'}).getByRole('button',{name:'Карта',exact:true}).click();
+    await expect(map.locator('.stop-icon')).toHaveCount(5);
+
+    const positions=[];
+    await worker.route('**/api/trips/'+trip.id+'/location',async route=>{
+      positions.push(route.request().postDataJSON());
+      await route.fulfill({json:{ok:true}});
+    });
+    const sharing=worker.getByRole('region',{name:'Геопозиция на рейсе'});
+    await sharing.getByRole('button',{name:'Передавать геопозицию'}).click();
+    await expect(sharing).toContainText('Геопозиция передаётся оператору');
+    expect(positions[0]).toMatchObject({lat:55.74,lon:37.62,accuracy:11});
+    await sharing.getByRole('button',{name:'Остановить передачу'}).click();
+    await expect(sharing).toContainText('Передача остановлена');
+    expect(positions.at(-1)).toEqual({stop:true});
 
     await signIn(page);
     await page.getByRole('button',{name:'Маршруты',exact:true}).click();
@@ -273,16 +299,34 @@ test('экспедитор видит пять точек без координ�
     await worker.getByRole('button',{name:'Обновить данные'}).click();
     const notice=worker.getByRole('region',{name:'Изменения заказов'});
     await expect(notice).toContainText('Оператор изменил заказ №'+orders[0].id);
+    await expect(worker.getByText('Точек без координат: 4. Все остановки доступны в режиме «Схема».')).toBeVisible();
+    await expect(map.getByRole('button',{name:'Схема'})).toHaveAttribute('aria-pressed','true');
+    await expect(map.locator('.stop-icon')).toHaveCount(5);
+    await worker.locator('iframe[title="Карта с остановками рейсов"]').scrollIntoViewIfNeeded();
+    await map.getByRole('button',{name:'География'}).click();
     await expect(map.getByRole('button',{name:'География'})).toHaveAttribute('aria-pressed','true');
     await expect(map.locator('.stop-icon')).toHaveCount(1);
+    const list=worker.getByRole('complementary',{name:'Остановки выбранного рейса'});
+    await list.getByRole('button',{name:/Учебная остановка 2/}).click();
+    await expect(map.getByRole('button',{name:'Схема'})).toHaveAttribute('aria-pressed','true');
+    await expect(map.locator('.stop-icon')).toHaveCount(5);
+    const search=await list.getByRole('link',{name:'Найти адрес в Яндекс Картах'}).getAttribute('href');
+    expect(new URL(search).searchParams.get('text')).toBe('Учебная остановка 2');
     await notice.getByRole('button',{name:'Открыть заказ'}).click();
-    await expect(worker.getByRole('dialog')).toContainText('Вход со двора');
-    await worker.getByRole('dialog').getByRole('button',{name:'Закрыть'}).click();
+    const detail=worker.getByRole('dialog',{name:'Заказ №'+orders[0].id,exact:true});
+    await expect(detail).toContainText('Вход со двора');
+    const directions=await detail.getByRole('link',{name:'Маршрут до точки в Яндекс Картах'}).getAttribute('href');
+    expect(new URL(directions).searchParams.get('rtext')).toBe('~55.72,37.59');
+    await expect(detail.getByRole('link',{name:'Позвонить клиенту',exact:true})).toHaveAttribute('href','tel:+70000000711');
+    await expect(detail.getByRole('link',{name:'Позвонить по дополнительному номеру'})).toHaveAttribute('href','tel:+70000000712');
+    await detail.getByRole('button',{name:'Прибыл',exact:true}).click();
+    await worker.getByRole('dialog',{name:/Прибыл · заказ/}).getByRole('button',{name:'Прибыл',exact:true}).click();
+    await expect(detail).toContainText('Экспедитор отметил прибытие');
+    await detail.getByRole('button',{name:'Закрыть'}).click();
     await notice.getByRole('button',{name:'Отметить прочитанным'}).click();
     await expect(notice).toHaveCount(0);
 
-    await worker.getByRole('button',{name:'Смена',exact:true}).click();
-    await worker.getByRole('button',{name:'Продажа на месте',exact:true}).click();
+    await current.getByRole('button',{name:'Продажа на месте',exact:true}).click();
     const sale=worker.getByRole('dialog',{name:'Продажа на месте'});
     await sale.getByLabel('Имя клиента').fill('Покупатель по пути');
     await sale.getByLabel('Телефон').fill('+70000000722');
@@ -292,11 +336,43 @@ test('экспедитор видит пять точек без координ�
     await sale.getByLabel('Принято пустой тары, шт.').fill('1');
     await sale.getByLabel('Получена ли оплата').selectOption('yes');
     await sale.getByRole('button',{name:'Записать продажу'}).click();
+    await expect(worker.getByText('Продажа записана. Остатки и оплата учтены в смене.')).toBeVisible();
+    await current.getByRole('button',{name:'Открыть следующую точку'}).click();
+    await detail.getByRole('button',{name:'Подтвердить доставку',exact:true}).click();
+    const delivery=worker.getByRole('dialog',{name:/Подтвердить доставку · заказ/});
+    await delivery.getByLabel('Принято пустой тары, шт.').fill('1');
+    await delivery.getByLabel(/Оплата/).selectOption('yes');
+    await delivery.getByRole('button',{name:'Подтвердить доставку',exact:true}).click();
+    await expect(detail).toContainText('Доставлен');
+    await detail.getByRole('button',{name:'Закрыть'}).click();
+    await expect(current).toContainText('Учебная остановка 2');
+    await worker.getByRole('button',{name:'Смена',exact:true}).click();
     await expect(worker.getByRole('region',{name:'Продажи на месте'})).toContainText('Покупатель по пути');
     const after=await driverDay();
-    expect(after.orders.filter(order=>order.status==='assigned'&&order.trip_id===trip.id)).toHaveLength(5);
-    expect(after.trips[0]).toMatchObject({water_left:7,empty_collected:1,planned_water:5});
+    expect(after.orders.filter(order=>order.status==='assigned'&&order.trip_id===trip.id)).toHaveLength(4);
+    expect(after.trips[0]).toMatchObject({water_left:6,empty_collected:2,planned_water:5});
     expect(after.orders.find(order=>order.origin==='on_site')).toMatchObject({paid:true,status:'delivered',water:2});
+
+    await worker.getByRole('navigation',{name:'Основные разделы'}).getByRole('button',{name:'Карта рейсов'}).click();
+    await current.getByRole('button',{name:'Открыть следующую точку'}).click();
+    const second=worker.getByRole('dialog',{name:'Заказ №'+orders[1].id,exact:true});
+    await second.getByRole('button',{name:'Проблема с доставкой'}).click();
+    const failed=worker.getByRole('dialog',{name:/Проблема с доставкой · заказ/});
+    await failed.getByLabel('Причина срыва доставки').fill('Клиент попросил приехать позже');
+    await failed.getByRole('button',{name:'Проблема с доставкой'}).click();
+    await expect(second).toContainText('Клиент попросил приехать позже');
+    await second.getByRole('button',{name:'Закрыть'}).click();
+    for(const order of (await driverDay()).orders.filter(o=>o.status==='assigned')){
+      await post('/orders/'+order.id+'/deliver',{version:order.version,empty:0,paid:true},
+        {...driverHeaders,'Idempotency-Key':crypto.randomUUID()});
+    }
+    await worker.getByRole('button',{name:'Обновить данные'}).click();
+    await current.getByRole('button',{name:'Отметить возврат'}).click();
+    const returned=worker.getByRole('dialog',{name:'Отметить возврат'});
+    await returned.getByLabel('Фактическое время возврата').fill('12:00');
+    await returned.getByRole('button',{name:'Зафиксировать возврат'}).click();
+    await expect(returned).toHaveCount(0);
+    expect((await driverDay()).trips[0].status).toBe('returned');
   }finally{
     await mobile.close();
   }

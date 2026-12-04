@@ -13,6 +13,10 @@ on:
         description: 'Собрать подписанный APK для выбранной среды без выкладки'
         type: boolean
         default: false
+      web_only:
+        description: 'Обновить веб-версию с сохранением опубликованного APK'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,6 +35,7 @@ jobs:
       ANDROID_VERSION_CODE: ${{ github.run_number }}
     outputs:
       site_url: ${{ steps.origin.outputs.site_url }}
+      apk_version: ${{ steps.published.outputs.version_code || github.run_number }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,9 +44,15 @@ jobs:
         id: origin
         env:
           TARGET: ${{ inputs.target }}
+          WEB_ONLY: ${{ inputs.web_only }}
+          BUILD_ONLY: ${{ inputs.build_only }}
           STAGING_SITE_URL: ${{ vars.STAGING_SITE_URL }}
           PRODUCTION_SITE_URL: ${{ vars.PRODUCTION_SITE_URL }}
         run: |
+          if [[ "$WEB_ONLY" == true && "$BUILD_ONLY" == true ]]; then
+            echo '::error::Choose either web_only or build_only'
+            exit 1
+          fi
           case "$TARGET" in
             staging) site=$STAGING_SITE_URL ;;
             production) site=$PRODUCTION_SITE_URL ;;
@@ -54,17 +65,37 @@ jobs:
           site=${site%/}
           echo "ANDROID_API_URL=$site" >> "$GITHUB_ENV"
           echo "site_url=$site" >> "$GITHUB_OUTPUT"
+      - name: Fetch and verify the already published APK
+        if: inputs.web_only
+        id: published
+        run: |
+          set -euo pipefail
+          fetch=(curl --fail --silent --show-error --proto '=https' --connect-timeout 8 --max-time 60 --retry 2 --retry-all-errors)
+          release=$("${fetch[@]}" "$ANDROID_API_URL/api/app-release")
+          version=$(jq -er '.version_code | numbers | select(. > 0 and . == floor)' <<< "$release")
+          apk="$RUNNER_TEMP/wayslate.apk"
+          "${fetch[@]}" "$ANDROID_API_URL/downloads/wayslate.apk" -o "$apk"
+          checksum=$(sha256sum "$apk" | cut -d' ' -f1)
+          bytes=$(wc -c < "$apk")
+          jq -e --argjson bytes "$bytes" --arg checksum "$checksum" \
+            '.size_bytes==$bytes and .sha256==$checksum' <<< "$release" > /dev/null
+          echo "version_code=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
+        if: ${{ !inputs.web_only }}
         with:
           distribution: temurin
           java-version: '21'
       - name: Install Android SDK
+        if: ${{ !inputs.web_only }}
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "build-tools;36.1.0"'
       - uses: gradle/actions/setup-gradle@v4
+        if: ${{ !inputs.web_only }}
       - name: Test and assemble release APK
+        if: ${{ !inputs.web_only }}
         working-directory: apps/android
         run: bash gradlew :app:testDebugUnitTest :app:assembleRelease
       - name: Align, sign and verify APK
+        if: ${{ !inputs.web_only }}
         env:
           KEYSTORE_BASE64: ${{ secrets.STAGING_ANDROID_KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.STAGING_ANDROID_KEYSTORE_PASSWORD }}
@@ -103,7 +134,7 @@ jobs:
     environment: ${{ inputs.target }}
     env:
       ANDROID_API_URL: ${{ needs.build.outputs.site_url }}
-      ANDROID_VERSION_CODE: ${{ github.run_number }}
+      ANDROID_VERSION_CODE: ${{ needs.build.outputs.apk_version }}
     steps:
       - uses: actions/download-artifact@v4
         with:

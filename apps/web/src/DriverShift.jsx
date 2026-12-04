@@ -192,14 +192,60 @@ export function DriverOrderUpdates({day,send,reload,onOpen}) {
   </section>;
 }
 
-export function DriverShift({day,date,config,send,reload,onOpen,onMap}) {
-  const [selected,setSelected] = useState(null);
-  const [dialog,setDialog] = useState(null);
+export function DriverOperations({action,day,config,send,reload,onClose,onSaved}) {
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
-  const [notice,setNotice] = useState('');
   const pending = useRef(null);
   const writing = useRef(false);
+  if(!action)return null;
+  const {kind,target,stop}=action;
+  const trip=day.trips.find(t=>t.id===(target.trip_id??target.id));
+  const shiftId=['confirm','settle'].includes(kind)?target.id:trip?.shift_id??target.shift_id;
+  const shift=day.shifts.find(s=>s.id===shiftId);
+  const trips=day.trips.filter(t=>t.shift_id===shiftId);
+  function close(){if(!writing.current){setError('');onClose();}}
+  async function run(kind,target,body) {
+    if (writing.current) return;
+    const path = operationPath(kind,target.id);
+    const signature = JSON.stringify([path,body]);
+    if (pending.current?.signature!==signature) pending.current = {signature,key:crypto.randomUUID()};
+    writing.current = true;
+    setBusy(true);setError('');
+    try {
+      await send(path,body,'POST',pending.current.key);
+      await reload();
+      pending.current = null;
+      onSaved(kind==='arrive'?'Прибытие отмечено.':kind==='sale'?'Продажа записана. Остатки и оплата учтены в смене.':'Сохранено.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
+  }
+  if(kind==='sale')return <SaleForm trip={trip??target} stop={stop} products={day.products} shellPrice={config.shell_price}
+    busy={busy} error={error} close={close} submit={run}/>;
+  return <OperationForm kind={kind} target={target} shift={shift} trips={trips} config={config} busy={busy}
+    error={error} close={close} submit={run}/>;
+}
+
+export function DriverStopActions({order,trip,products,today,open}) {
+  if(!today||trip?.status!=='active'||order.origin==='on_site')return null;
+  const work=order.status==='assigned';
+  const sell=['assigned','delivered'].includes(order.status)&&saleOptions(trip,products).length>0;
+  if(!work&&!sell)return null;
+  return <div className="actions">
+    {work&&<>
+      {!order.arrived_at&&<button onClick={()=>open('arrive',order)}>Прибыл</button>}
+      <button className="primary" onClick={()=>open('deliver',order)}>Подтвердить доставку</button>
+      <button onClick={()=>open('fail',order)}>Проблема с доставкой</button>
+    </>}
+    {sell&&<button onClick={()=>open('sale',trip,order)}>Продажа этому клиенту</button>}
+  </div>;
+}
+
+export function DriverShift({day,date,config,onOpen,onMap,open}) {
+  const [selected,setSelected] = useState(null);
   const shift = day.shifts.find(s=>s.id===selected)??day.shifts[0];
   if (!shift) return <section className="panel"><Empty title="Смена на эту дату не назначена"
     detail="Сверьте дату и уточните у куратора, на какую смену вы назначены."/></section>;
@@ -208,37 +254,15 @@ export function DriverShift({day,date,config,send,reload,onOpen,onMap}) {
   const active = trips.find(t=>t.status==='active');
   const planned = trips.find(t=>t.status==='planned');
   const report = day.reports.find(r=>r.shift_id===shift.id);
-  const activeStops = day.orders.filter(o=>o.trip_id===active?.id&&o.status==='assigned');
+  const activeStops = day.orders.filter(o=>o.trip_id===active?.id&&o.status==='assigned').sort((a,b)=>a.position-b.position);
+  const next=activeStops[0];
   const today = date===config.today;
-  const open = (kind,target,stop) => {setError('');setNotice('');setDialog({kind,target,stop});};
-  const close = () => {if (!writing.current) setDialog(null);};
-  async function run(kind,target,body) {
-    if (writing.current) return;
-    const path = operationPath(kind,target.id);
-    const signature = JSON.stringify([path,body]);
-    if (pending.current?.signature!==signature) pending.current = {signature,key:crypto.randomUUID()};
-    writing.current = true;
-    setBusy(true);setError('');setNotice('');
-    try {
-      await send(path,body,'POST',pending.current.key);
-      await reload();
-      pending.current = null;
-      setDialog(null);
-      setNotice(kind==='arrive'?'Прибытие отмечено.':kind==='sale'?'Продажа записана. Остатки и оплата учтены в смене.':'Сохранено.');
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      writing.current = false;
-      setBusy(false);
-    }
-  }
 
   return <div className="driver-work">
-    {notice&&<p className="success" role="status">{notice}</p>}
     <section className="panel driver-panel"><header className="trip-head"><div><h2>{shift.vehicle_name}</h2>
       <small>{minuteText(shift.start_min)}–{minuteText(shift.end_min)} · {shift.has_loader?'С грузчиком':'Без грузчика'}</small></div>
       <span className="pill assigned">{shiftStates[shift.status]}</span></header>
-      {day.shifts.length>1&&<Field label="Выберите смену"><select value={shift.id} disabled={busy} onChange={e=>setSelected(Number(e.target.value))}>
+      {day.shifts.length>1&&<Field label="Выберите смену"><select value={shift.id} onChange={e=>setSelected(Number(e.target.value))}>
         {day.shifts.map(s=><option key={s.id} value={s.id}>{s.vehicle_name} · {minuteText(s.start_min)}–{minuteText(s.end_min)}</option>)}
       </select></Field>}
       <div className="actions">
@@ -258,8 +282,6 @@ export function DriverShift({day,date,config,send,reload,onOpen,onMap}) {
       const visits=day.orders.filter(o=>o.trip_id===trip.id&&o.status!=='cancelled');
       const stops=visits.filter(o=>o.origin!=='on_site').sort((a,b)=>a.position-b.position);
       const sales=visits.filter(o=>o.origin==='on_site');
-      const canWork = today&&trip.status==='active';
-      const canSell=canWork&&saleOptions(trip,day.products).length>0;
       return <section className="panel driver-panel" key={trip.id}><header className="trip-head"><div><h2>Рейс {trip.number}</h2>
         <small>{stops.length} точек · {trip.planned_water} бут. по плану{trip.status!=='planned'&&' · '+trip.water_left+' полных · '+trip.empty_collected+' пустых'}</small></div>
         <span className="pill assigned">{tripStates[trip.status]}</span></header>
@@ -267,15 +289,9 @@ export function DriverShift({day,date,config,send,reload,onOpen,onMap}) {
           <div><button className="link-button" onClick={()=>onOpen(order.id)}>Заказ №{order.id} · {order.address}</button>
           <p className="sub">{minuteText(order.window_start)}–{minuteText(order.window_end)} · {order.water} бут. · {money(order.total)} · {order.payment_method==='cash'?'наличные':'безнал'}</p></div>
           <Status status={order.status}/></div>
+          {next?.id===order.id&&<p className="sub">Следующая точка · {minuteText(order.eta)}</p>}
           {order.arrived_at&&<p className="sub">Прибытие отмечено</p>}
-          {canWork&&order.status==='assigned'&&<div className="actions">
-            {!order.arrived_at&&<button onClick={()=>open('arrive',order)}>Прибыл</button>}
-            <button className="primary" onClick={()=>open('deliver',order)}>Подтвердить доставку</button>
-            <button onClick={()=>open('fail',order)}>Проблема с доставкой</button>
-          </div>}
-          {canSell&&['assigned','delivered'].includes(order.status)&&<div className="actions">
-            <button onClick={()=>open('sale',trip,order)}>Продажа этому клиенту</button>
-          </div>}
+          <DriverStopActions order={order} trip={trip} products={day.products} today={today} open={open}/>
         </li>)}</ol>
         {sales.length>0&&<section aria-label="Продажи на месте"><h3>Продажи на месте</h3>
           <ul className="driver-stops">{sales.map(sale=><li key={sale.id}>
@@ -285,9 +301,5 @@ export function DriverShift({day,date,config,send,reload,onOpen,onMap}) {
       </section>;
     })}
     {report&&<Settlement report={report}/>}
-    {dialog?.kind==='sale'&&<SaleForm trip={trips.find(t=>t.id===dialog.target.id)??dialog.target} stop={dialog.stop}
-      products={day.products} shellPrice={config.shell_price} busy={busy} error={error} close={close} submit={run}/>}
-    {dialog&&dialog.kind!=='sale'&&<OperationForm {...dialog} shift={shift} trips={trips} config={config} busy={busy}
-      error={error} close={close} submit={run}/>}
   </div>;
 }
