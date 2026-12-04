@@ -24,7 +24,8 @@ private val routeColors =
     listOf(Color(0xFF16766C), Color(0xFF3865BA), Color(0xFFA55423), Color(0xFF7754A9))
 
 @Composable
-internal fun RouteView(day: Day?, task: ShiftFocus?, base: MapBase, repository: RoadRepository, select: (Int) -> Unit) {
+internal fun RouteView(day: Day?, task: ShiftFocus?, base: MapBase, repository: RoadRepository, locked: Boolean,
+    newSale: (Int) -> Unit, select: (Int) -> Unit) {
     Heading("Маршрут", true)
     var mapped by rememberSaveable { mutableStateOf(true) }
     var example by rememberSaveable { mutableStateOf(false) }
@@ -75,6 +76,8 @@ internal fun RouteView(day: Day?, task: ShiftFocus?, base: MapBase, repository: 
         }
     }
     val activeTrip = published.firstOrNull { it.status == "active" }
+    if (day != null && activeTrip != null)
+        NewSaleAction(day, activeTrip, locked) { newSale(activeTrip.id) }
     if (!mapped) activeTrip?.let { TrackingPanel(it.id, sharing) }
     if (published.size > 1)
         Row(

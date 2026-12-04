@@ -367,6 +367,8 @@ test('оператор находит клиента по телефону и п
   await dialog.getByLabel('Парковка, мин').fill('7');
   await dialog.getByLabel('Есть тележка').check();
   await dialog.getByLabel('Можно доставить сегодня').check();
+  await dialog.getByLabel('Сегодня принимают с').fill('05:00');
+  await dialog.getByLabel('Сегодня принимают до').fill('06:00');
   await dialog.getByLabel('Подъезд',{exact:true}).fill('2');
   await dialog.getByLabel('Квартира или офис').fill('12А');
   await dialog.getByLabel('Домофон и код').fill('12#');
@@ -572,4 +574,17 @@ test('оператор видит согласованные будущие за
   await entry.getByRole('button',{name:'Подобрать рейс на сегодня'}).click();
   await expect(page.getByRole('status').filter({hasText:'Заказ №'+id+' перенесён на сегодня и назначен на рейс.'})).toBeVisible();
   await expect(entry).toHaveCount(0);
+  await page.getByRole('button',{name:'Заказы',exact:true}).click();
+  await page.getByRole('button',{name:'Новый заказ'}).click();
+  const form=page.getByRole('dialog',{name:'Новый заказ',exact:true});
+  await form.getByLabel('Имя или организация').fill('Новый клиент на сегодня');
+  await form.getByLabel('Телефон',{exact:true}).fill('+70000000668');
+  await form.getByLabel('Адрес доставки',{exact:true}).fill('Учебная аллея, 10');
+  await form.getByLabel('Адрес проверен для тестового маршрута').check();
+  await form.getByLabel('Можно доставить сегодня').check();
+  await form.getByLabel('Принимают с',{exact:true}).fill('10:00');
+  await form.getByLabel('Принимают до',{exact:true}).fill('17:00');
+  await form.getByRole('button',{name:'Создать заказ'}).click();
+  await expect(page.getByRole('status').filter({hasText:/назначен на сегодня.*рейс/})).toBeVisible();
+  await expect(page.getByRole('row').filter({hasText:'Новый клиент на сегодня'})).toContainText('Назначен');
 });

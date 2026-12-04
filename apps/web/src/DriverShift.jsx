@@ -51,8 +51,11 @@ function Quantity({label,name,initial,min=0,max=10000,step=1,value,onChange}) {
     onChange={onChange&&((event)=>onChange(event.target.value))} required/></Field>;
 }
 
-function OperationForm({kind,target,shift,trips,config,busy,error,close,submit}) {
-  const stock = kind==='start'?target.stock_items:kind==='settle'?shiftStock(trips):[];
+function OperationForm({kind,target,shift,trips,config,products,busy,error,close,submit}) {
+  const [extraBrands,setExtraBrands]=useState([]);
+  const spareOptions=kind==='start'?products.filter(p=>p.active&&!target.stock_items.some(item=>item.product_id===p.id)):[];
+  const reserve=spareOptions.filter(p=>extraBrands.includes(p.id)).map(p=>({product_id:p.id,name:p.name,reserved_water:0}));
+  const stock = kind==='start'?[...target.stock_items,...reserve]:kind==='settle'?shiftStock(trips):[];
   const now = new Intl.DateTimeFormat('ru-RU',{timeZone:config.timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
   const label = kind==='return'?'Зафиксировать возврат':operations[kind];
   const stop = ['arrive','deliver','fail'].includes(kind);
@@ -69,9 +72,14 @@ function OperationForm({kind,target,shift,trips,config,busy,error,close,submit})
             min={minuteText(kind==='start'?shift.start_min:target.actual_start)}
             max={kind==='start'?minuteText(shift.end_min-1):undefined} required/>
         </Field>}
-        {stock.map(p=><Quantity key={p.product_id} label={p.name+' · полные бутыли'} name={'product-'+p.product_id}
-          initial={kind==='start'?p.reserved_water:undefined}/>)}
-        {kind==='start'&&<p className="sub wide">Укажите фактическую погрузку по каждому наименованию.</p>}
+        {stock.map(p=><Quantity key={p.product_id} label={p.name+(kind==='start'?' · фактически загружено, полные бутыли':' · полные бутыли')}
+          name={'product-'+p.product_id} min={kind==='start'?p.reserved_water:0}
+          initial={kind==='start'?(target.stock_items.length===1&&p.reserved_water>0?shift.load_limit_bottles??p.reserved_water:p.reserved_water):undefined}/>)}
+        {kind==='start'&&<p className="sub wide">По плану {target.planned_water} бут.{shift.load_limit_bottles!=null&&` Лимит машины ${shift.load_limit_bottles} бут.`} Укажите всё, что фактически загрузили, включая запас.</p>}
+        {spareOptions.length>0&&<details className="wide"><summary>Добавить воду в запас</summary>
+          {spareOptions.map(p=><label key={p.id} className="check"><input type="checkbox" checked={extraBrands.includes(p.id)}
+            onChange={event=>setExtraBrands(ids=>event.target.checked?[...ids,p.id]:ids.filter(id=>id!==p.id))}/>{p.name}</label>)}
+        </details>}
         {kind==='deliver'&&<><Quantity label="Принято пустой тары, шт." name="empty"/>
           <Field label={'Оплата · '+money(target.total)}><select name="paid" defaultValue="" required>
             <option value="" disabled>Выберите результат</option><option value="yes">Оплата подтверждена</option>
@@ -182,7 +190,8 @@ export function DriverOrderUpdates({day,send,reload,onOpen}) {
   }
   return <section className="notice driver-updates" aria-label="Изменения заказов">
     <ul>{day.order_updates.map(update=><li key={update.order_id}>
-      <strong role="status">Оператор изменил заказ №{update.order_id}</strong>
+      <strong role="status">{update.kind==='assigned'?`Оператор добавил в рейс заказ №${update.order_id}`:
+        update.kind==='removed'?`Оператор перенёс заказ №${update.order_id} в другой рейс`:`Оператор изменил заказ №${update.order_id}`}</strong>
       <div className="actions">
         {day.orders.some(order=>order.id===update.order_id)&&<button onClick={()=>onOpen(update.order_id)}>Открыть заказ</button>}
         <button disabled={reading!==null} onClick={()=>markRead(update)}>{reading===update.order_id?'Сохраняем…':'Отметить прочитанным'}</button>
@@ -225,7 +234,7 @@ export function DriverOperations({action,day,config,send,reload,onClose,onSaved}
   }
   if(kind==='sale')return <SaleForm trip={trip??target} stop={stop} products={day.products} shellPrice={config.shell_price}
     busy={busy} error={error} close={close} submit={run}/>;
-  return <OperationForm kind={kind} target={target} shift={shift} trips={trips} config={config} busy={busy}
+  return <OperationForm kind={kind} target={target} shift={shift} trips={trips} config={config} products={day.products} busy={busy}
     error={error} close={close} submit={run}/>;
 }
 

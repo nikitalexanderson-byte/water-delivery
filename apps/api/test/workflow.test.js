@@ -163,6 +163,85 @@ test('Досрочная доставка действует только в д�
     assert.equal((await http('POST','/orders/'+other.id+'/bring-forward','dispatcher',{version:1})).status,409);
   }finally{now=initial;}
 });
+test('Срочный заказ использует фактический запас, переносится во второй рейс или другому водителю по окнам',async()=>{
+  const initial=now;
+  now=new Date(localTime('12:00').getTime()+86*86400000);
+  const {today:date,tomorrow:due}=calendar(config,now);
+  try{
+    const {vehicles}=await success(http('GET','/resources','dispatcher'));
+    const startShift=async (driver,index)=>{
+      const shift=await post('dispatcher','/shifts',{date,driver_id:accounts[driver].user.id,vehicle_id:vehicles[index].id,
+        start_min:720,end_min:1200});
+      await post(driver,'/shifts/'+shift.id+'/confirm',{});
+      return shift;
+    };
+    const first=await startShift('driver1',0);
+    const regular={...details(date),window_start:720,window_end:760,new_shells:0};
+    const original=await post('operator','/orders',regular);
+    await post('dispatcher','/plan',{date,order_id:original.id,shift_id:first.id});
+    const active=(await day('driver1',date)).trips[0];
+    await post('driver1','/trips/'+active.id+'/start',{actual_start:720,water:9});
+    const find=async(id,dayDate=date)=>(await day('dispatcher',dayDate)).orders.find(o=>o.id===id);
+    const before=await find(original.id);
+    const consent={can_deliver_today:true,auto_plan_today:true};
+    const urgent=await post('operator','/orders',{...regular,...consent,water:2,window_start:760,window_end:825});
+    assert.equal(urgent.same_day.trip_number,1);
+    assert.equal((await find(urgent.id)).trip_id,active.id);
+    assert.equal((await find(original.id)).eta,before.eta);
+    assert.ok((await day('driver1',date)).order_updates.some(o=>o.order_id===urgent.id&&o.kind==='assigned'));
+
+    const future={...regular,...consent,date:due,water:5,window_start:1030,window_end:1150,early_window_start:825,early_window_end:945};
+    const extra=await post('operator','/orders',future);
+    assert.equal(extra.same_day.trip_number,2);
+    const planned=await find(extra.id);
+    assert.deepEqual([planned.date,planned.window_start,planned.window_end],[date,825,945]);
+    assert.equal((await http('POST','/orders/'+extra.id+'/active-trip','operator',{version:planned.version})).status,409);
+    assert.deepEqual(await find(extra.id),planned);
+    const reduced=await success(http('PATCH','/orders/'+extra.id,'operator',{...regular,window_start:825,window_end:945,water:2,
+      customer_id:planned.customer_id,version:planned.version,keep_assignment:true}));
+    const moved=await post('operator','/orders/'+extra.id+'/active-trip',{version:reduced.version});
+    assert.equal(moved.trip_number,1);
+    assert.equal((await find(extra.id)).trip_id,active.id);
+    assert.equal((await day('driver1',date)).trips.length,1);
+
+    await startShift('driver2',1);
+    const tight=await post('operator','/orders',{...regular,...consent,water:1,window_end:746});
+    assert.equal((await day('driver2',date)).orders[0].id,tight.id);
+    assert.equal((await find(original.id)).eta,before.eta);
+    const later=await post('operator','/orders',{...future,early_window_start:500,early_window_end:600});
+    assert.equal(later.same_day.assigned,0);
+    assert.deepEqual([(await find(later.id,due)).window_start,(await find(later.id,due)).window_end],[1030,1150]);
+  }finally{now=initial;}
+});
+
+test('Лимит машины 518 запрещает 131 бутыль и разрешает добавить 30 из загрузки 130 при плане 100',async()=>{
+  const initial=now;
+  now=new Date(localTime('08:00').getTime()+89*86400000);
+  const {today:date}=calendar(config,now);
+  try{
+    const vehicle=await post('manager','/vehicles',{name:'Учебная ГАЗель 518',capacity_kg:3200,extra_kg:0,length_mm:4200,
+      body_height_mm:2200,total_height_mm:2600});
+    const shift=await post('dispatcher','/shifts',{date,driver_id:accounts.driver1.user.id,vehicle_id:vehicle.id,start_min:480,end_min:1200});
+    await post('driver1','/shifts/'+shift.id+'/confirm',{});
+    const regular={...details(date),window_start:480,window_end:1100,new_shells:0};
+    const old=await post('operator','/orders',{...regular,water:100});
+    await post('dispatcher','/plan',{date,order_id:old.id,shift_id:shift.id});
+    const trip=(await day('driver1',date)).trips[0];
+    const limit=load_limit_bottles=>http('PATCH','/vehicles/'+vehicle.id,'manager',
+      {total_height_mm:2600,extra_kg:0,load_limit_bottles});
+    assert.equal((await limit(90)).status,409);
+    await success(limit(130));
+    assert.equal((await day('driver1',date)).shifts[0].load_limit_bottles,130);
+    assert.equal((await http('POST','/trips/'+trip.id+'/start','driver1',{actual_start:480,water:131},randomUUID())).status,409);
+    await post('driver1','/trips/'+trip.id+'/start',{actual_start:480,water:130});
+    const created=await post('operator','/orders',{...regular,water:30,window_start:650,window_end:1100,
+      can_deliver_today:true,auto_plan_today:true});
+    assert.equal(created.same_day.trip_number,1);
+    const stock=(await day('driver1',date)).trips[0].stock_items[0];
+    assert.deepEqual([stock.water_left,stock.reserved_water],[130,130]);
+  }finally{now=initial;}
+});
+
 test('Срочное назначение сохраняет факты рейса и атомарно конкурирует с продажей последней свободной бутыли',async()=>{
   const initial=now;
   now=new Date(localTime('12:00').getTime()+60*86400000);

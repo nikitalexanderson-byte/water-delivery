@@ -22,7 +22,7 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
   const own=user.role==='driver'?user.id:null;
   const scope=[date,own,user.team_id];
   const shifts=await rows(tx,`SELECT s.*,s.date::text AS date,a.name AS driver_name,v.name AS vehicle_name,
-    v.capacity_kg,v.extra_kg,v.total_height_mm FROM shifts s JOIN accounts a ON s.driver_id=a.id
+    v.capacity_kg,v.extra_kg,v.total_height_mm,v.load_limit_bottles FROM shifts s JOIN accounts a ON s.driver_id=a.id
     JOIN vehicles v ON s.vehicle_id=v.id WHERE s.date=$1 AND ($2::int IS NULL OR s.driver_id=$2)
     AND a.team_id=$3 AND v.team_id=$3 ORDER BY s.id`,scope);
   const visible=!own||published;
@@ -54,11 +54,12 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
   const {today,minute}=calendar(config,now);
   const smartRouting=!own&&await one(tx,'SELECT smart_routing_enabled FROM teams WHERE id=$1',[user.team_id]);
   const earlyOrders=!own&&date===today?await rows(tx,`SELECT o.id,o.name,o.address,o.date::text,o.version,
-    o.window_start,o.window_end,o.water FROM orders o JOIN customers c ON c.id=o.customer_id
+    COALESCE(o.early_window_start,o.window_start) AS window_start,COALESCE(o.early_window_end,o.window_end) AS window_end,
+    o.water FROM orders o JOIN customers c ON c.id=o.customer_id
     WHERE c.team_id=$3 AND o.date>$1 AND o.early_delivery_date=$1 AND o.can_deliver_today
-    AND o.status='pending' AND o.origin='office' AND o.address_verified AND o.window_end>$2
-    ORDER BY o.date,o.window_end,o.id`,[today,minute,user.team_id]):[];
-  const updates=own&&published?await rows(tx,`SELECT order_id,version,updated_at FROM driver_order_updates
+    AND o.status='pending' AND o.origin='office' AND o.address_verified AND COALESCE(o.early_window_end,o.window_end)>$2
+    ORDER BY o.date,window_end,o.id`,[today,minute,user.team_id]):[];
+  const updates=own&&published?await rows(tx,`SELECT order_id,version,updated_at,kind FROM driver_order_updates
     WHERE driver_id=$1 AND team_id=$2 AND date=$3 ORDER BY updated_at DESC,order_id`,[own,user.team_id,date]):[];
   return {shifts:shifts.map(s=>({...s,published})),orders:orders.map(o=>({...o,items:byOrder.get(o.id)??[]})),
     trips:trips.map(t=>({...t,stock_items:byTrip.get(t.id)??[]})),reports,customers,products,early_orders:earlyOrders,

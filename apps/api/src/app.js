@@ -10,7 +10,7 @@ import {orderArchive,orderCalendar} from './order-calendar.js';
 import {findCustomers,readCustomerHistory} from './customers.js';
 import {createPlaceSearch,PlaceSearchError} from './places.js';
 import {createRoadRouter,exampleStops,tripStops} from './road-routes.js';
-import {createOrder,allocate,changeOrder,bringForward,refreshShiftPlan,suggestAssignments} from './orders.js';
+import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,refreshShiftPlan,suggestAssignments} from './orders.js';
 import {confirmShift,startTrip,arrive,deliver,returnTrip,settle} from './execution.js';
 import {reportCsv} from './csv.js';
 import {catalog,createProduct,editProduct} from './products.js';
@@ -21,6 +21,7 @@ import {appRelease} from './app-release.js';
 import {currentLocations,updateLocation} from './tracking.js';
 import {addBase,chooseBase,teamBases,trainingDepot} from './bases.js';
 import {prepareTrafficForecast,forecastRouting} from './traffic-forecast.js';
+import {maxTripWater} from './routing.js';
 
 const office=['operator','manager'];
 const administrators=['manager'];
@@ -278,17 +279,36 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
   });
   action('/vehicles/:id',administrators,v.vehicle,async(tx,user,input,req)=>{
     const id=idOf(req);
-    const vehicle=await one(tx,'SELECT capacity_kg FROM vehicles WHERE id=$1 AND team_id=$2',[id,user.team_id]);
+    const vehicle=await one(tx,'SELECT * FROM vehicles WHERE id=$1 AND team_id=$2',[id,user.team_id]);
     ensure(vehicle,'Автомобиль не найден',404);
     ensure(input.extra_kg<=vehicle.capacity_kg,'Масса оборудования превышает грузоподъёмность');
-    ensure(!await one(tx,`SELECT 1 FROM trips t JOIN shifts s ON t.shift_id=s.id
-      WHERE s.vehicle_id=$1 AND t.status IN ('planned','active')`,[id]),'Характеристики можно изменить до планирования или после возврата');
-    await tx.query('UPDATE vehicles SET total_height_mm=$1,extra_kg=$2 WHERE id=$3',[input.total_height_mm,input.extra_kg,id]);
+    const limit=input.load_limit_bottles===undefined?vehicle.load_limit_bottles:input.load_limit_bottles;
+    if(limit!=null)ensure(limit<=maxTripWater({...vehicle,extra_kg:input.extra_kg,load_limit_bottles:null}),
+      'Лимит бутылей превышает доступную грузоподъёмность');
+    if(input.total_height_mm!==vehicle.total_height_mm||input.extra_kg!==vehicle.extra_kg){
+      ensure(!await one(tx,`SELECT 1 FROM trips t JOIN shifts s ON t.shift_id=s.id
+        WHERE s.vehicle_id=$1 AND t.status IN ('planned','active')`,[id]),'Высоту и дополнительный груз можно изменить до планирования или после возврата');
+    }
+    if(limit!=null&&limit!==vehicle.load_limit_bottles){
+      ensure(!await one(tx,`SELECT 1 FROM trips t JOIN shifts s ON t.shift_id=s.id WHERE s.vehicle_id=$1 AND (
+        (t.status='planned' AND (SELECT COALESCE(sum(o.water),0) FROM orders o WHERE o.trip_id=t.id AND o.status='assigned')>$2) OR
+        (t.status='active' AND EXISTS(SELECT 1 FROM inventory i WHERE i.trip_id=t.id AND i.kind='load' AND i.full_delta>$2)))`,[id,limit]),
+        'В текущем или запланированном рейсе уже больше бутылей, чем в новом лимите');
+    }
+    await tx.query('UPDATE vehicles SET total_height_mm=$1,extra_kg=$2,load_limit_bottles=$3 WHERE id=$4',
+      [input.total_height_mm,input.extra_kg,limit,id]);
     await audit(tx,user,'vehicle.changed',id,input);return {ok:true};
   },{method:'patch'});
-  action('/orders',office,v.order,(tx,u,b)=>createOrder(tx,u,b,config,clock()));
+  action('/orders',office,v.order,(tx,u,b)=>createOrder(tx,u,b,teamConfig(u),clock()));
   action('/orders/:id/bring-forward',office,v.version,(tx,u,b,r)=>bringForward(tx,u,idOf(r),b,teamConfig(u),clock()));
-  action('/orders/:id',office,v.orderEdit,(tx,u,b,r)=>changeOrder(tx,u,idOf(r),b,'edit',teamConfig(u),clock()),{method:'patch'});
+  action('/orders/:id/active-trip',office,v.version,(tx,u,b,r)=>moveIntoActiveTrip(tx,u,idOf(r),b,teamConfig(u),clock()));
+  action('/orders/:id',office,v.orderEdit,async(tx,u,b,r)=>{
+    const settings=teamConfig(u),now=clock();
+    const result=await changeOrder(tx,u,idOf(r),b,'edit',settings,now);
+    if(!b.auto_plan_today||result.status!=='pending')return result;
+    const same_day=await planToday(tx,u,result.id,settings,now,result.version);
+    return {...result,same_day,...(same_day.assigned?{status:'assigned',version:same_day.version,changed:true}:{})};
+  },{method:'patch'});
   action('/orders/:id/read-update',drivers,v.version,async(tx,u,b,r)=>{
     await tx.query('DELETE FROM driver_order_updates WHERE driver_id=$1 AND order_id=$2 AND team_id=$3 AND version=$4',
       [u.id,idOf(r),u.team_id,b.version]);
@@ -303,8 +323,10 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     return result;
   });
   action('/vehicles',administrators,v.newVehicle,async(tx,u,b)=>{
-    const result=await one(tx,`INSERT INTO vehicles(name,capacity_kg,extra_kg,length_mm,body_height_mm,total_height_mm,team_id)
-      VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[b.name,b.capacity_kg,b.extra_kg,b.length_mm,b.body_height_mm,b.total_height_mm,u.team_id]);
+    if(b.load_limit_bottles!=null)ensure(b.load_limit_bottles<=maxTripWater({...b,load_limit_bottles:null}),
+      'Лимит бутылей превышает доступную грузоподъёмность');
+    const result=await one(tx,`INSERT INTO vehicles(name,capacity_kg,extra_kg,length_mm,body_height_mm,total_height_mm,team_id,load_limit_bottles)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,[b.name,b.capacity_kg,b.extra_kg,b.length_mm,b.body_height_mm,b.total_height_mm,u.team_id,b.load_limit_bottles??null]);
     await audit(tx,u,'vehicle.created',result.id);return result;
   });
   for(const op of ['cancel','reschedule','verify-address']){

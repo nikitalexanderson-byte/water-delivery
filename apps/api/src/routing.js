@@ -15,6 +15,10 @@ const BOTTLE_KG = 20;
 const MAX_TRIPS = 2;
 const BASE = null;
 
+export function maxTripWater(vehicle) {
+  return Math.min(vehicle.load_limit_bottles??Infinity,Math.floor((vehicle.capacity_kg-vehicle.extra_kg)/BOTTLE_KG));
+}
+
 // Провайдер возвращает целые минуты между двумя точками заказа или базой (null).
 // Другая реализация может читать предварительно полученную матрицу дорожных времён.
 export function demoMapProvider(legMinutes) {
@@ -31,7 +35,7 @@ function serviceTime(order, shift, rules) {
 
 function vehicleIssue(order, shift) {
   if (!order.address_verified) return 'Требуется проверка адреса';
-  if (order.water * BOTTLE_KG > shift.capacity_kg - shift.extra_kg) {
+  if (order.water > maxTripWater(shift)) {
     return 'Вес заказа превышает доступную грузоподъёмность';
   }
   if (order.height_limit_mm == null) return null;
@@ -92,7 +96,7 @@ function schedule(shift, trips, rules, map, nowMin, checkLimits = true) {
       stops.push({ order_id: order.id, position, eta });
       previous = order;
     }
-    if (!active && validate && bottles * BOTTLE_KG > shift.capacity_kg - shift.extra_kg) {
+    if (!active && validate && bottles > maxTripWater(shift)) {
       return { issue: 'В рейсе недостаточно свободной грузоподъёмности' };
     }
     const returnLeg = Math.ceil(map.travelMinutes(previous, BASE) * rules.trafficFactor);
@@ -144,7 +148,7 @@ function reserveStock(trip, order) {
   return { freeStock: free };
 }
 
-function* candidates(shift, trips, order, rules, map, nowMin, reasons, {allowActive,smart,targetTripNumber}) {
+function* candidates(shift, trips, order, rules, map, nowMin, reasons, {allowActive,smart,targetTripNumber,sameDay,activeOnly}) {
   const issue = vehicleIssue(order, shift);
   if (issue) {
     reasons.add(issue);
@@ -166,10 +170,11 @@ function* candidates(shift, trips, order, rules, map, nowMin, reasons, {allowAct
   for (const [index, trip] of templates.entries()) {
     if (targetTripNumber != null && trip.number !== targetTripNumber) continue;
     const active = trip.status === 'active' && allowActive;
+    if(activeOnly&&!active)continue;
     if (!active && trip.status !== 'planned') continue;
     const stock = active ? reserveStock(trip, order) : {};
     if (stock.issue) { reasons.add(stock.issue); continue; }
-    const first = active ? trip.stops.findLastIndex(stop=>completed(stop)||(smart&&stop.arrived_at)) + 1 : 0;
+    const first = active ? trip.stops.findLastIndex(stop=>completed(stop)||stop.arrived_at) + 1 : 0;
     for (let position = first; position <= trip.stops.length; position++) {
       const revisedTrip = { ...trip, ...stock, extended: active, stops: insertAt(trip.stops, position, order) };
       const revised = [...trips];
@@ -181,11 +186,13 @@ function* candidates(shift, trips, order, rules, map, nowMin, reasons, {allowAct
       }
       const eta = result.timetable.find(row => row.number === trip.number).stops.find(stop => stop.order_id === order.id).eta;
       let scheduleChange = 0;
+      let largestDelay = 0;
       for (const route of result.timetable) {
         for (const stop of route.stops) {
           if (priorEtas.has(stop.order_id)) {
             const change = stop.eta - priorEtas.get(stop.order_id);
             scheduleChange += smart ? Math.max(0, change) : Math.abs(change);
+            largestDelay = Math.max(largestDelay, change);
           }
         }
       }
@@ -194,7 +201,9 @@ function* candidates(shift, trips, order, rules, map, nowMin, reasons, {allowAct
       // меньшую задержку конца смены, меньшую занятость водителя и более ранний ETA.
       const extraDriving = result.driving - baseline.driving;
       const utilization = (result.finish - shift.start_min) / Math.max(1, shift.end_min - shift.start_min);
-      const score = smart
+      const score = sameDay
+        ? [active?0:1, largestDelay, scheduleChange, extraDriving + extraReload, eta, utilization, shift.id, trip.number, position]
+        : smart
         ? [extraDriving + extraReload + scheduleChange * 0.25 + Math.max(0, eta - Math.max(nowMin, order.window_start)) * 0.35,
             scheduleChange, eta, utilization, shift.id, trip.number, position]
         : [extraDriving + extraReload, result.finish - baseline.finish, utilization,
@@ -217,7 +226,7 @@ function* candidates(shift, trips, order, rules, map, nowMin, reasons, {allowAct
  * открытых рейсов, в том числе прежние точки. Исходные объекты не изменяются.
  */
 export function planOrders({ orders, shifts, trips, settings = {}, targetShiftId, nowMin = 0, mapProvider,
-  allowActive = false, smart = false, targetTripNumber }) {
+  allowActive = false, smart = false, targetTripNumber, sameDay = false, activeOnly = false }) {
   const rules = { ...demoRoutingDefaults, ...settings };
   const map = mapProvider ?? rules.mapProvider ?? demoMapProvider(rules.legMinutes);
   const byShift = new Map();
@@ -248,7 +257,7 @@ export function planOrders({ orders, shifts, trips, settings = {}, targetShiftId
     let best;
     for (const shift of eligible) {
       for (const option of candidates(shift, byShift.get(shift.id), order, rules, map, nowMin, reasons,
-        {allowActive,smart,targetTripNumber})) {
+        {allowActive,smart,targetTripNumber,sameDay,activeOnly})) {
         if (!best || betterScore(option.score, best.score)) best = option;
       }
     }

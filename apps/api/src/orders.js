@@ -10,15 +10,24 @@ import {tripStock} from './stock-items.js';
 
 const scheduleFields=new Set(['window_start','window_end','water','floor','lift','checkpoint','parking_minutes','has_cart','height_limit_mm']);
 
-function consentDate(data,config,now){
-  if(!data.can_deliver_today)return null;
+function notifyDriver(tx,user,driverId,orderId,date,version,kind){
+  return tx.query(`INSERT INTO driver_order_updates(driver_id,order_id,team_id,date,version,kind) VALUES($1,$2,$3,$4,$5,$6)
+    ON CONFLICT(driver_id,order_id) DO UPDATE SET team_id=excluded.team_id,date=excluded.date,version=excluded.version,
+      kind=excluded.kind,updated_at=now()`,[driverId,orderId,user.team_id,date,version,kind]);
+}
+
+function sameDayConsent(data,config,now){
   const {today}=calendar(config,now);
-  ensure(data.date>today,'Согласие на доставку сегодня указывается при заказе на будущую дату');
-  return today;
+  const consent=Boolean(data.can_deliver_today);
+  ensure(!consent||data.date>=today,'Проверьте дату заказа для доставки сегодня',400);
+  return {can_deliver_today:consent,early_delivery_date:consent?today:null,
+    early_window_start:consent&&data.date>today?data.early_window_start??null:null,
+    early_window_end:consent&&data.date>today?data.early_window_end??null:null};
 }
 
 export async function createOrder(tx,user,data,config,now){
   const basket=await orderLines(tx,data,user.team_id);
+  const consent=sameDayConsent(data,config,now);
   let customer;
   if(data.customer_id){
     customer=await one(tx,'SELECT * FROM customers WHERE id=$1 AND team_id=$2',[data.customer_id,user.team_id]);
@@ -29,16 +38,19 @@ export async function createOrder(tx,user,data,config,now){
   }
   const result=await one(tx,`INSERT INTO orders(customer_id,name,phone,address,address_verified,date,window_start,window_end,
     water,new_shells,water_price,shell_price,category,payment_method,company,floor,lift,checkpoint,height_limit_mm,note,water_subtotal,
-    alt_phone,entrance,unit,intercom,access_instructions,paid_entry,latitude,longitude,parking_minutes,has_cart,can_deliver_today,early_delivery_date)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33) RETURNING id,total`,
+    alt_phone,entrance,unit,intercom,access_instructions,paid_entry,latitude,longitude,parking_minutes,has_cart,
+    can_deliver_today,early_delivery_date,early_window_start,early_window_end)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35) RETURNING id,total`,
     [customer.id,data.name??customer.name,data.phone??customer.phone,data.address??customer.address,data.address_verified,data.date,data.window_start,
     data.window_end,basket.water,data.new_shells,basket.water_price,config.shellPrice,data.category,data.payment_method,data.company,
     data.floor,data.lift,data.checkpoint,data.height_limit_mm??null,data.note,basket.water_subtotal,
     data.alt_phone??'',data.entrance??'',data.unit??'',data.intercom??'',data.access_instructions??'',data.paid_entry??false,
-    data.latitude??null,data.longitude??null,data.parking_minutes??0,data.has_cart??false,data.can_deliver_today??false,consentDate(data,config,now)]);
+    data.latitude??null,data.longitude??null,data.parking_minutes??0,data.has_cart??false,
+    consent.can_deliver_today,consent.early_delivery_date,consent.early_window_start,consent.early_window_end]);
   await saveLines(tx,result.id,basket.lines);
   await audit(tx,user,'order.created',result.id);
-  return result;
+  if(!data.auto_plan_today)return result;
+  return {...result,same_day:await planToday(tx,user,result.id,config,now)};
 }
 
 async function routeTrips(tx,trips,orders,locations=[]){
@@ -78,7 +90,7 @@ async function rebuildAfterRemoval(tx,shiftId,tripId,config,now,refreshActive=fa
 export async function refreshShiftPlan(tx,shiftId,config,now,checkLimits=true,refreshActive=false){
   const trips=await rows(tx,'SELECT * FROM trips WHERE shift_id=$1 ORDER BY number',[shiftId]);
   if(!trips.some(trip=>trip.status==='planned'||(refreshActive&&trip.status==='active'))) return;
-  const shift=await one(tx,`SELECT s.*,s.date::text AS date,v.capacity_kg,v.extra_kg,v.total_height_mm
+  const shift=await one(tx,`SELECT s.*,s.date::text AS date,v.capacity_kg,v.extra_kg,v.total_height_mm,v.load_limit_bottles
     FROM shifts s JOIN vehicles v ON v.id=s.vehicle_id WHERE s.id=$1`,[shiftId]);
   const orders=await rows(tx,`SELECT o.* FROM orders o JOIN trips t ON o.trip_id=t.id
     WHERE t.shift_id=$1 ORDER BY t.number,o.position,o.id`,[shiftId]);
@@ -174,8 +186,7 @@ async function editOrder(tx,user,order,data,config,now){
     alt_phone:data.alt_phone??order.alt_phone,entrance:data.entrance??order.entrance,unit:data.unit??order.unit,
     intercom:data.intercom??order.intercom,access_instructions:data.access_instructions??order.access_instructions,
     paid_entry:data.paid_entry??order.paid_entry,parking_minutes:data.parking_minutes??order.parking_minutes,has_cart:data.has_cart??order.has_cart,
-    can_deliver_today:data.can_deliver_today??order.can_deliver_today,
-    early_delivery_date:data.can_deliver_today===undefined?order.early_delivery_date:consentDate(data,config,now)
+    ...(data.can_deliver_today===undefined?{}:sameDayConsent(data,config,now))
   };
   const previous=await rows(tx,'SELECT product_id,name,water,water_price FROM order_items WHERE order_id=$1',[order.id]);
   const basket=await orderLines(tx,data,user.team_id,previous);
@@ -222,9 +233,7 @@ async function editOrder(tx,user,order,data,config,now){
     await rebuildAfterRemoval(tx,order.shift_id,order.trip_id,config,now);
   }
   if(order.driver_id){
-    await tx.query(`INSERT INTO driver_order_updates(driver_id,order_id,team_id,date,version) VALUES($1,$2,$3,$4,$5)
-      ON CONFLICT(driver_id,order_id) DO UPDATE SET team_id=excluded.team_id,date=excluded.date,version=excluded.version,updated_at=now()`,
-      [order.driver_id,order.id,user.team_id,order.date,updated.version]);
+    await notifyDriver(tx,user,order.driver_id,order.id,order.date,updated.version,'edited');
   }
   await audit(tx,user,'order.edited',order.id,{changed,previous_version:order.version,previous_trip_id:order.trip_id,
     previous_total:order.total,total:updated.total});
@@ -260,19 +269,57 @@ export async function changeOrder(tx,user,id,input,action,config,now){
   return {ok:true};
 }
 
-export async function bringForward(tx,user,id,input,config,now){
+export async function planToday(tx,user,id,config,now,version,{activeOnly=false}={}){
   const {today,minute}=calendar(config,now);
-  const order=await one(tx,`SELECT o.id,o.date::text,o.version,o.status,o.window_start,o.window_end,o.can_deliver_today,
-    o.early_delivery_date::text FROM orders o JOIN customers c ON c.id=o.customer_id
+  const order=await one(tx,`SELECT o.*,o.date::text,o.early_delivery_date::text
+    FROM orders o JOIN customers c ON c.id=o.customer_id
     WHERE o.id=$1 AND o.origin='office' AND c.team_id=$2`,[id,user.team_id]);
   ensure(order,'Заказ не найден',404);
-  ensure(order.version===input.version,'Заказ уже изменился. Обновите список');
-  ensure(order.date>today&&order.status==='pending'&&order.can_deliver_today&&order.early_delivery_date===today,
-    'У заказа нет действующего согласия на перенос на сегодня');
-  ensure(order.window_end>minute,'Сегодня окно доставки уже закончилось');
-  await changeOrder(tx,user,id,{...input,date:today,window_start:order.window_start,window_end:order.window_end},'reschedule',config,now);
-  const plan=await allocate(tx,user,{date:today,order_id:id,version:input.version+1},config,now);
-  ensure(plan.assigned===1,'Заказ остался на исходной дате. '+(plan.unassigned[0]?.reason||'Подходящей смены нет.'));
-  await audit(tx,user,'order.brought_forward',id,{original_date:order.date,date:today});
-  return {id,date:today,assigned:1};
+  ensure(version===undefined||order.version===version,'Заказ уже изменился. Обновите список');
+  if(activeOnly){
+    ensure(order.date===today&&order.status==='assigned','В текущий рейс можно перенести назначенный заказ на сегодня');
+  }else{
+    ensure(order.date>=today&&order.status==='pending'&&order.can_deliver_today&&order.early_delivery_date===today,
+      'У заказа нет действующего согласия на доставку сегодня');
+  }
+  const moved=order.date!==today;
+  const window_start=moved?order.early_window_start??order.window_start:order.window_start;
+  const window_end=moved?order.early_window_end??order.window_end:order.window_end;
+  if(window_end<=minute)return {id,assigned:0,date:order.date,reason:'Окно приёма на сегодня уже закончилось'};
+  const day=await dayView(tx,user,today,config,now,{includeCustomers:false});
+  const source=activeOnly?day.trips.find(t=>t.id===order.trip_id):null;
+  if(activeOnly)ensure(source?.status==='planned','Перенос доступен для заказа из запланированного рейса');
+  const items=await rows(tx,'SELECT * FROM order_items WHERE order_id=$1',[id]);
+  const locations=await currentLocations(tx,user,today,now);
+  const trips=await routeTrips(tx,day.trips,day.orders.filter(o=>!source||o.id!==id),locations);
+  const result=planOrders({orders:[{...order,window_start,window_end,items}],shifts:day.shifts,
+    trips:trips.filter(t=>t.id!==source?.id||t.stops.length),settings:config.routing,nowMin:minute,
+    allowActive:true,smart:true,sameDay:true,activeOnly});
+  const [picked]=result.suggestions;
+  if(!picked)return {id,assigned:0,date:order.date,reason:result.unassigned[0]?.reason||'Подходящего рейса нет'};
+  if(moved)await tx.query('UPDATE orders SET date=$1,window_start=$2,window_end=$3 WHERE id=$4',[today,window_start,window_end,id]);
+  await persistPlans(tx,day.trips,result.trips,config);
+  const destination=day.shifts.find(s=>s.id===picked.shift_id);
+  if(source){
+    await rebuildAfterRemoval(tx,source.shift_id,source.id,config,now);
+    await audit(tx,user,'order.reassigned',id,{from_shift:source.shift_id,to_shift:picked.shift_id,version:order.version});
+    const former=day.shifts.find(s=>s.id===source.shift_id);
+    if(former.driver_id!==destination.driver_id)await notifyDriver(tx,user,former.driver_id,id,today,order.version+1,'removed');
+  }else await audit(tx,user,'order.assigned',id,{to_shift:picked.shift_id});
+  await notifyDriver(tx,user,destination.driver_id,id,today,order.version+1,'assigned');
+  if(moved)await audit(tx,user,'order.brought_forward',id,{original_date:order.date,date:today});
+  return {id,date:today,assigned:1,moved,version:order.version+1,driver_name:destination.driver_name,
+    trip_number:picked.trip_number,eta:picked.eta};
+}
+
+export async function bringForward(tx,user,id,input,config,now){
+  const result=await planToday(tx,user,id,config,now,input.version);
+  ensure(result.assigned===1,result.reason);
+  return result;
+}
+
+export async function moveIntoActiveTrip(tx,user,id,input,config,now){
+  const result=await planToday(tx,user,id,config,now,input.version,{activeOnly:true});
+  ensure(result.assigned===1,result.reason);
+  return result;
 }

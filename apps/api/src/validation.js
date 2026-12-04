@@ -26,6 +26,7 @@ export const order=z.object({customer_id:id.optional(), name:text.optional(),pho
   latitude:z.number().min(-90).max(90).nullish(),longitude:z.number().min(-180).max(180).nullish(),
   alt_phone:altPhone.optional(),entrance:z.string().trim().max(40).optional(),unit:z.string().trim().max(40).optional(),
   parking_minutes:z.number().int().min(0).max(120).optional(),has_cart:z.boolean().optional(),can_deliver_today:z.boolean().optional(),
+  early_window_start:minute.optional(),early_window_end:minute.optional(),auto_plan_today:z.boolean().optional(),
   intercom:z.string().trim().max(80).optional(),access_instructions:z.string().trim().max(1000).optional(),paid_entry:z.boolean().optional(),
   address:text.optional(),date,water:count.min(1).optional(),new_shells:count.default(0),water_price:price.optional(),
   items:basket.optional(),product_id:id.optional(),
@@ -34,6 +35,10 @@ export const order=z.object({customer_id:id.optional(), name:text.optional(),pho
   checkpoint:z.boolean().default(false),height_limit_mm:id.max(15000).nullish(),note:z.string().trim().max(1000).default(''),
   address_verified:z.boolean().default(false)})
   .refine(goodWindow,'Окончание окна должно быть позже начала')
+  .refine(x=>!x.auto_plan_today||x.can_deliver_today,'Подтвердите согласие клиента на доставку сегодня')
+  .refine(x=>(x.early_window_start===undefined&&x.early_window_end===undefined)||
+    (x.can_deliver_today&&x.early_window_start!==undefined&&x.early_window_end>x.early_window_start),
+    'Укажите начало и конец окна приёма на сегодня')
   .refine(x=>(x.latitude===undefined && x.longitude===undefined) || (x.latitude===null && x.longitude===null) ||
     (typeof x.latitude==='number' && typeof x.longitude==='number'),'Укажите широту и долготу вместе')
   .refine(x=>x.customer_id || (x.name && x.phone && x.address),'Укажите имя, телефон и адрес клиента')
@@ -46,7 +51,8 @@ export const plan=z.object({date,order_id:id.optional(),shift_id:id.optional(),v
   .refine(x=>!x.suggested_trip||(x.order_id&&x.version),'Обновите предложение перед назначением');
 export const shift=z.object({date,driver_id:id,vehicle_id:id,start_min:minute,end_min:minute,has_loader:z.boolean().default(false)})
   .refine(x=>x.end_min>x.start_min,'Окончание смены должно быть позже начала');
-export const vehicle=z.object({total_height_mm:id.max(15000).nullable(),extra_kg:count});
+export const vehicle=z.object({total_height_mm:id.max(15000).nullable(),extra_kg:count,
+  load_limit_bottles:count.min(1).nullable().optional()});
 export const newVehicle=vehicle.extend({name:text,capacity_kg:id.max(100000),length_mm:id.max(30000),body_height_mm:id.max(10000)})
   .refine(x=>x.extra_kg<=x.capacity_kg,'Масса оборудования превышает грузоподъёмность');
 export const staffRole=z.enum(['operator','driver']);

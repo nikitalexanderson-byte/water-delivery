@@ -175,6 +175,7 @@ function Workspace({session,exit,theme,toggle}) {
   {day&&dialog?.kind==='resources'&&<Resources date={date} get={get} send={send} close={()=>setDialog(null)} refresh={saved} canEditVehicles={administrator}/>}
   {day&&['employee','vehicle'].includes(dialog?.kind)&&<Registration kind={dialog.kind} send={send} close={()=>setDialog(null)} saved={note=>saved(date,note)}/>}
   {order&&dialog?.kind==='order'&&<OrderDetail key={order.id} order={order} trip={orderTrip} shift={day.shifts.find(s=>s.id===order.shift_id)} shifts={day.shifts} canPlan={canPlan} editable={editable} send={send} close={()=>setDialog(null)} saved={saved} repeat={previous=>setDialog({kind:'new',previous})} edit={editOrder}
+    canUseActiveTrip={canPlan&&date===config?.today&&day.trips.some(t=>t.status==='active')}
     driverActions={driver&&<DriverStopActions order={order} trip={orderTrip} products={day.products} today={driverToday} open={openDriverAction}/>}/>}
   {driver&&day&&config&&<DriverOperations key={date} action={driverAction} day={day} config={config} send={send} reload={reloadDriverDay}
     onClose={()=>setDriverAction(null)} onSaved={note=>{setDriverAction(null);setMessage(note);}}/>}

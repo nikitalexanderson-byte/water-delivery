@@ -4,9 +4,10 @@ import {audit,stock} from './day.js';
 import {calendar} from './config.js';
 import {queueSheetExport} from './sheets.js';
 import {tripStock,countedItems,recordItems,reconcileStock} from './stock-items.js';
+import {maxTripWater} from './routing.js';
 
 async function ownShift(tx,user,id){
-  const shift=await one(tx,`SELECT s.*,s.date::text AS date,v.capacity_kg,v.extra_kg FROM shifts s
+  const shift=await one(tx,`SELECT s.*,s.date::text AS date,v.capacity_kg,v.extra_kg,v.load_limit_bottles FROM shifts s
     JOIN vehicles v ON v.id=s.vehicle_id JOIN accounts a ON a.id=s.driver_id
     WHERE s.id=$1 AND s.driver_id=$2 AND a.team_id=$3 AND v.team_id=$3`,[id,user.id,user.team_id]);
   ensure(shift,'Смена не найдена',404);
@@ -39,7 +40,8 @@ export async function startTrip(tx,user,id,input,config,now){
   ensure(input.actual_start>=shift.start_min && input.actual_start<shift.end_min,'Выезд вне рабочего интервала');
   const plan=await one(tx,'SELECT COALESCE(sum(water),0)::int AS water FROM orders WHERE trip_id=$1',[id]);
   ensure(plan.water>0 && input.water>=plan.water,'Недостаточно воды для точек рейса');
-  ensure(input.water*20+shift.extra_kg<=shift.capacity_kg,'Загрузка превышает грузоподъёмность автомобиля');
+  const limit=maxTripWater(shift);
+  ensure(input.water<=limit,`Загрузка превышает грузоподъёмность или лимит автомобиля. Максимум ${limit} бут.`);
   const required=await tripStock(tx,[id]);
   const {counts}=await countedItems(tx,input,required,false,user.team_id);
   for(const item of required) ensure((counts.get(item.product_id)??0)>=item.reserved_water,'Недостаточно воды для рейса: '+item.name);

@@ -371,7 +371,7 @@ internal fun PointView(
 }
 
 @Composable
-private fun NewSaleAction(day: Day, trip: Trip, locked: Boolean, click: () -> Unit) {
+internal fun NewSaleAction(day: Day, trip: Trip, locked: Boolean, click: () -> Unit) {
     val available = day.sales(trip).isNotEmpty()
     OutlinedButton(onClick = click, enabled = !locked && available,
         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {

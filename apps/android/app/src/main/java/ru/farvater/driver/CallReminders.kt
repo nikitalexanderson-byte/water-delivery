@@ -64,7 +64,7 @@ internal class CallReminders(private val context: Context) {
         notifications.cancel("route", 1)
     }
 
-    fun routeChanged(date: String, orderId: Int? = null) {
+    fun routeChanged(date: String, title: String = "Маршрут обновлён") {
         if (!canNotify()) return
         val channel = "route-updates"
         notifications.createNotificationChannel(NotificationChannel(channel, "Изменения маршрута", NotificationManager.IMPORTANCE_DEFAULT))
@@ -72,7 +72,7 @@ internal class CallReminders(private val context: Context) {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         notifications.notify("route", 1, Notification.Builder(context, channel)
             .setSmallIcon(android.R.drawable.ic_dialog_map)
-            .setContentTitle(orderId?.let { "Оператор изменил заказ №$it" } ?: "Маршрут обновлён")
+            .setContentTitle(title)
             .setContentText("Проверьте точки на $date").setContentIntent(open)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build())
     }

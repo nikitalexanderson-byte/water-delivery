@@ -340,7 +340,7 @@ private fun DriverWorkspace(model: DriverModel) {
                         Feedback(model.message, model.failed)
                     day?.orderUpdates?.forEach { update ->
                         CardBlock {
-                            Heading("Оператор изменил заказ №${update.orderId}")
+                            Heading(update.title)
                             if (day.stops.any { it.id == update.orderId })
                                 TextButton(onClick = { detail = update.orderId }) { Text("Открыть заказ") }
                             TextButton(onClick = { model.readOrderUpdate(update) }, enabled = !locked) {
@@ -354,7 +354,8 @@ private fun DriverWorkspace(model: DriverModel) {
                         }
                         tab == Tab.Account -> AccountView(model) { open("password", 0) }
                         tab == Tab.Shift -> ShiftView(model, day, next, locked, ::runNext)
-                        tab == Tab.Route -> RouteView(day, next, model.mapBase, model.roads) { detail = it }
+                        tab == Tab.Route -> RouteView(day, next, model.mapBase, model.roads, locked,
+                            newSale = { open("new_sale", it) }) { detail = it }
                         else -> InventoryView(day, locked) { open("new_sale", it) }
                     }
                     Spacer(Modifier.height(2.dp))

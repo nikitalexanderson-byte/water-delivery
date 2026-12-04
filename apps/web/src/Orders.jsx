@@ -18,6 +18,7 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
     shells:'1', category:'retail',
     method:'cash', company:'', verified:false, shellSale:false, floor:'', lift:true, checkpoint:false, height:'', note:'',
     alt_phone:'',extraPhone:false,automatic:config.geocoder_enabled!==false,parking_minutes:0,has_cart:false,can_deliver_today:false,consentChanged:false,
+    earlyStart:'',earlyEnd:'',
     entrance:'',unit:'',intercom:'',access_instructions:'',paid_entry:false,
     latitude:'',longitude:'',
     ...(previous ? {
@@ -26,7 +27,9 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
       category:previous.category, method:previous.payment_method, company:previous.company||'', floor:previous.floor??'',
       lift:previous.lift, checkpoint:previous.checkpoint, height:previous.height_limit_mm?String(previous.height_limit_mm/1000):'', note:previous.note||'',
       alt_phone:previous.alt_phone||'',extraPhone:Boolean(previous.alt_phone),parking_minutes:previous.parking_minutes??0,
-      has_cart:previous.has_cart??false,can_deliver_today:Boolean(previous.can_deliver_today&&previous.early_delivery_date===config.today&&date>config.today),
+      has_cart:previous.has_cart??false,can_deliver_today:Boolean(previous.can_deliver_today&&previous.early_delivery_date===config.today&&date>=config.today),
+      earlyStart:previous.can_deliver_today?minuteText(previous.early_window_start??previous.window_start):'',
+      earlyEnd:previous.can_deliver_today?minuteText(previous.early_window_end??previous.window_end):'',
       entrance:previous.entrance||'',unit:previous.unit||'',intercom:previous.intercom||'',
       access_instructions:previous.access_instructions||'',paid_entry:previous.paid_entry||false,
       latitude:previous.latitude??'',longitude:previous.longitude??'',
@@ -41,15 +44,21 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
   const shells = form.shellSale ? Number(form.shells) : 0;
   const waterCount=lines.reduce((sum,item)=>sum+Number(item.water),0);
   const total=lines.reduce((sum,item)=>sum+Number(item.water)*Math.round(Number(item.price)*100),shells*config.shell_price);
+  const canConsent=!assigned&&form.date>=config.today;
+  const assignToday=canConsent&&form.can_deliver_today;
+  const separateWindow=assignToday&&form.date>config.today;
   function chooseCustomer(customer) {
     setMapOpen(false);
     setForm(f=>({...f,customer:String(customer?.id??'new'),name:customer?.name||'',phone:customer?.phone||'',address:customer?.address||'',verified:false,
-      alt_phone:'',extraPhone:false,parking_minutes:0,has_cart:false,can_deliver_today:false,consentChanged:true,entrance:'',unit:'',intercom:'',access_instructions:'',paid_entry:false,lift:true,floor:'',checkpoint:false,height:'',note:'',latitude:'',longitude:''}));
+      alt_phone:'',extraPhone:false,parking_minutes:0,has_cart:false,can_deliver_today:false,consentChanged:true,earlyStart:'',earlyEnd:'',entrance:'',unit:'',intercom:'',access_instructions:'',paid_entry:false,lift:true,floor:'',checkpoint:false,height:'',note:'',latitude:'',longitude:''}));
   }
   async function submit(e) {
     e.preventDefault();
     setError('');
     if (form.start >= form.end) { setError('Конец окна должен быть позже начала.'); return; }
+    if(separateWindow&&(!form.earlyStart||!form.earlyEnd||form.earlyStart>=form.earlyEnd)){
+      setError('Проверьте окно приёма на сегодня.');return;
+    }
     if((form.latitude==='')!==(form.longitude==='')){setError('Укажите широту и долготу вместе или очистите оба поля.');return;}
     const allowed=line=>products.some(p=>p.id===line.product_id&&p.active)||(editing&&previous.items.some(i=>i.product_id===line.product_id&&i.water===Number(line.water)&&i.water_price===Math.round(Number(line.price)*100)));
     if(lines.some(line=>!allowed(line))){
@@ -66,7 +75,9 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
         category:form.category,payment_method:form.method,company:form.method==='bank'?form.company.trim():'',
         address_verified:form.verified,lift:form.lift,checkpoint:form.checkpoint,note:form.note.trim(),
         alt_phone:form.extraPhone?form.alt_phone.trim():'',parking_minutes:Number(form.parking_minutes),has_cart:form.has_cart,
-        ...(!editing||form.consentChanged||form.date!==previous.date?{can_deliver_today:form.date>config.today&&form.can_deliver_today}:{}),
+        ...(!editing||form.consentChanged||form.date!==previous.date||assignToday?{can_deliver_today:assignToday}:{}),
+        ...(assignToday?{auto_plan_today:true}:{}),
+        ...(separateWindow?{early_window_start:toMinutes(form.earlyStart),early_window_end:toMinutes(form.earlyEnd)}:{}),
         entrance:form.entrance.trim(),unit:form.unit.trim(),intercom:form.intercom.trim(),
         access_instructions:form.access_instructions.trim(),paid_entry:form.paid_entry,
         latitude:form.latitude===''?null:Number(form.latitude),longitude:form.longitude===''?null:Number(form.longitude),
@@ -78,7 +89,10 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
       const order=await send(editing?'/orders/'+previous.id:'/orders',payload,editing?'PATCH':'POST',lastAttempt.current.key);
       let note='Заказ №' + order.id + ' добавлен в очередь.';
       if(editing)note=order.changed?(assigned?'Заказ изменён. Экспедитору отправлено уведомление.':'Изменения заказа сохранены.'):'Данные заказа не изменились.';
-      saved(form.date,note);
+      const plan=order.same_day;
+      if(plan?.assigned)note=`Заказ №${order.id} назначен на сегодня. ${plan.driver_name} · рейс ${plan.trip_number} · ${minuteText(plan.eta)}.`;
+      else if(plan)note=`Заказ №${order.id} сохранён на ${form.date.split('-').reverse().join('.')}. ${plan.reason}`;
+      saved(plan?.date??form.date,note);
     } catch(err) { setError(err.message); } finally {setBusy(false);}
   }
   return <Dialog className="order-editor" title={editing?'Редактирование заказа №'+previous.id:'Новый заказ'} close={()=>{if(!busy) close();}}>
@@ -115,10 +129,13 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
         <Field label="Долгота"><input type="number" {...bind('longitude')} min="-180" max="180" step="any"/></Field>
       </div></details></fieldset>
       <fieldset><legend>Время доставки</legend><div className="form-grid">
-        <Field label="Дата доставки" wide><input type="date" value={form.date} onChange={e=>{const next=e.target.value;setForm(f=>({...f,date:next,can_deliver_today:next>config.today&&f.can_deliver_today}));}} disabled={assigned} required/></Field>
-        {form.date>config.today&&<label className="check wide"><input type="checkbox" checked={form.can_deliver_today}
-          onChange={e=>{const checked=e.target.checked;setForm(f=>({...f,can_deliver_today:checked,consentChanged:true}));}}/>Можно доставить сегодня</label>}
+        <Field label="Дата доставки" wide><input type="date" value={form.date} onChange={e=>{const next=e.target.value;setForm(f=>({...f,date:next,can_deliver_today:next>=config.today&&f.can_deliver_today}));}} disabled={assigned} required/></Field>
         <Field label="Принимают с"><input type="time" {...bind('start')} required/></Field><Field label="Принимают до"><input type="time" {...bind('end')} required/></Field>
+        {canConsent&&<label className="check wide"><input type="checkbox" checked={form.can_deliver_today}
+          onChange={e=>{const checked=e.target.checked;setForm(f=>({...f,can_deliver_today:checked,consentChanged:true}));}}/>Можно доставить сегодня</label>}
+        {separateWindow&&<><Field label="Сегодня принимают с"><input type="time" {...bind('earlyStart')} required/></Field>
+          <Field label="Сегодня принимают до"><input type="time" {...bind('earlyEnd')} required/></Field></>}
+        {assignToday&&<small className="sub wide">При сохранении WaySlate подберёт рейс в согласованное окно.</small>}
       </div></fieldset>
       </div><div><fieldset><legend>Состав заказа</legend><Basket lines={lines} setLines={setLines} products={products}/>
       <div className="form-grid">
@@ -175,7 +192,7 @@ export function Journal({day,onOpen,onRoutes}) {
       <button onClick={onRoutes}>Перейти к маршрутам <Icon name="arrow"/></button></section></aside>
     </div></>;
 }
-export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, send, close, saved, repeat, edit, driverActions }) {
+export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, send, close, saved, repeat, edit, driverActions, canUseActiveTrip }) {
   const [opened]=useState(order);
   const o=editable?opened:order;
   const [newShift,setNewShift]=useState('');
@@ -204,12 +221,20 @@ export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, sen
   rows.push(['Дополнительный телефон',o.alt_phone],['Парковка',o.parking_minutes?o.parking_minutes+' мин':null],['Тележка',o.has_cart?'Есть':null],
     ['Согласован досрочный приезд',o.can_deliver_today?o.early_delivery_date:null],['Подъезд',o.entrance],['Квартира или офис',o.unit],
     ['Домофон и код',o.intercom],['Как войти или подъехать',o.access_instructions],['Платный въезд',o.paid_entry?'Да':null]);
+  if(o.early_window_start!=null)rows.push(['Окно досрочного приёма',minuteText(o.early_window_start)+'–'+minuteText(o.early_window_end)]);
   if(o.latitude!=null&&o.longitude!=null)rows.push(['Координаты',[o.latitude,o.longitude].join(', ')]);
   const canChange=editable&&['pending','assigned'].includes(o.status)&&(!trip||trip.status==='planned');
   const canEdit=canChange||(editable&&o.status==='assigned'&&trip?.status==='active');
   const canRemove=canChange||(canPlan&&o.status==='assigned'&&trip?.status==='active');
   const canReschedule=canRemove||(editable&&o.status==='failed'&&!o.rescheduled_to);
   const alternatives=shifts.filter(s=>s.id!==o.shift_id&&['confirmed','active'].includes(s.status));
+  async function moveIntoActive(){
+    setBusy(true);setError('');
+    try{
+      const result=await send('/orders/'+o.id+'/active-trip',{version:o.version});
+      saved(o.date,`Заказ №${o.id} добавлен в текущий рейс. ${result.driver_name} · рейс ${result.trip_number} · ${minuteText(result.eta)}.`);
+    }catch(err){setError(err.message);}finally{setBusy(false);}
+  }
   async function reassign(e) {
     e.preventDefault();setBusy(true);setError('');
     try {
@@ -233,6 +258,8 @@ export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, sen
     </div>}
     {driverActions}
     {canEdit&&!mode&&<p className="edit-action"><button className="primary" disabled={busy} onClick={()=>edit(o)}>Редактировать заказ</button></p>}
+    {canUseActiveTrip&&o.status==='assigned'&&trip?.status==='planned'&&!mode&&
+      <p className="edit-action"><button disabled={busy} onClick={moveIntoActive}>Перенести в текущий рейс</button></p>}
     {canPlan&&o.status==='assigned'&&trip?.status==='planned'&&!mode&&<details className="change-shift"><summary>Сменить экспедитора</summary>
       {alternatives.length?<form className="actions" onSubmit={reassign}><Field label="Другая подтверждённая смена"><select required value={newShift} onChange={e=>setNewShift(e.target.value)}><option value="">Выберите экспедитора</option>{alternatives.map(s=><option key={s.id} value={s.id}>{s.driver_name} · {minuteText(s.start_min)}–{minuteText(s.end_min)}</option>)}</select></Field>
       <button disabled={busy||!newShift}>Передать заказ</button></form>:<p className="sub">На эту дату пока нет другой подтверждённой смены.</p>}

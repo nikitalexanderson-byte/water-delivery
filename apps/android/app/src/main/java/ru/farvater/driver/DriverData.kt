@@ -49,7 +49,8 @@ internal data class Trip(
 
 internal data class Shift(
     val id: Int, val driver: String, val vehicle: String, val capacity: Int,
-    val start: Int, val end: Int, val loader: Boolean, val status: String, val published: Boolean
+    val start: Int, val end: Int, val loader: Boolean, val status: String, val published: Boolean,
+    val bottleLimit: Int? = null
 )
 
 internal data class Counts(val water: Int, val empty: Int, val cash: Long, val bank: Long) {
@@ -63,7 +64,13 @@ internal data class Report(
     val matched: Boolean, val expected: Counts, val actual: Counts, val difference: Counts,
     val earnings: Long, val unpaid: Long, val stock: List<StockReport>
 )
-internal data class OrderUpdate(val orderId: Int, val version: Int)
+internal data class OrderUpdate(val orderId: Int, val version: Int, val kind: String = "edited") {
+    val title: String get() = when (kind) {
+        "assigned" -> "Оператор добавил в рейс заказ №$orderId"
+        "removed" -> "Оператор перенёс заказ №$orderId в другой рейс"
+        else -> "Оператор изменил заказ №$orderId"
+    }
+}
 
 internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: List<Stop>, val report: Report?,
     val products: List<Product>, val orderUpdates: List<OrderUpdate> = emptyList()) {
@@ -76,7 +83,8 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
             val shift = data.getJSONArray("shifts").optJSONObject(0)?.let {
                 Shift(it.getInt("id"), it.text("driver_name"), it.text("vehicle_name"),
                     it.getInt("capacity_kg"), it.getInt("start_min"), it.getInt("end_min"),
-                    it.getBoolean("has_loader"), it.text("status"), it.getBoolean("published"))
+                    it.getBoolean("has_loader"), it.text("status"), it.getBoolean("published"),
+                    it.optInt("load_limit_bottles").takeIf { limit -> limit > 0 })
             }
             val trips = data.getJSONArray("trips").mapObjects {
                 Trip(it.getInt("id"), it.getInt("number"), it.text("status"), it.getInt("planned_water"),
@@ -118,7 +126,7 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
                 Product(it.getInt("id"), it.getString("name"), it.getLong("water_price"))
             }.orEmpty().sortedBy { it.id }
             val updates = data.optJSONArray("order_updates")?.mapObjects {
-                OrderUpdate(it.getInt("order_id"), it.getInt("version"))
+                OrderUpdate(it.getInt("order_id"), it.getInt("version"), it.optString("kind", "edited"))
             }.orEmpty()
             return Day(shift, trips, stops, report, products, updates)
         }

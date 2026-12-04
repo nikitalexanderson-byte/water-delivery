@@ -175,7 +175,10 @@ internal fun OperationDialog(
     val visible = brands.filter { it.id in defaults || it.id in added }
     var values by
         rememberSaveable(kind, id, brands.map { it.id }) {
-            mutableStateOf(ArrayList(brands.map { if (loading) it.expected.toString() else "" }))
+            mutableStateOf(ArrayList(brands.map {
+                if (!loading) ""
+                else (if (defaults.size == 1 && it.id in defaults) shift.bottleLimit ?: it.expected else it.expected).toString()
+            }))
         }
     var time by rememberSaveable { mutableStateOf("") }
     var empty by rememberSaveable { mutableStateOf("") }
@@ -310,7 +313,10 @@ internal fun OperationDialog(
             "settle" -> {
                 CardBlock {
                     Heading(if (loading) "Фактическая загрузка" else "Возврат воды")
-                    if (loading) Muted("Рейс ${trip?.number} · план ${trip?.plannedWater} бут.")
+                    if (loading) {
+                        Muted("Рейс ${trip?.number} · план ${trip?.plannedWater} бут. Укажите все фактически загруженные бутыли, включая запас.")
+                        shift.bottleLimit?.let { Muted("Лимит машины · $it бут.") }
+                    }
                     else Muted("Пересчитайте остатки по брендам. Введите 0 для пустой позиции.")
                     visible.forEach { row ->
                         val index = brands.indexOfFirst { it.id == row.id }

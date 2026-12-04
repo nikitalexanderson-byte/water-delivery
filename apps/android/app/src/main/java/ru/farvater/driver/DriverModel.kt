@@ -257,7 +257,7 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
         val oldDay = day
         val newOrderUpdate = updatedDay.orderUpdates.firstOrNull { it !in oldDay?.orderUpdates.orEmpty() }
         if (newOrderUpdate != null) {
-            reminders.routeChanged(selected, newOrderUpdate.orderId)
+            reminders.routeChanged(selected, newOrderUpdate.title)
         } else if (announceChanges && oldDay != null && updatedDay.shift?.published == true &&
             oldDay.stops != updatedDay.stops) {
             message = "Маршрут обновлён. Проверьте список точек."

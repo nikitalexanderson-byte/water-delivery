@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {Empty, Icon} from './ui';
 import {minuteText, shiftStates, tripStates} from './api';
 
-function PendingOrder({order,shifts,onAssign,onOpen,canPlan,working,suggestion,reason}) {
+function PendingOrder({order,shifts,onAssign,onOpen,canPlan,working,suggestion,reason,retryToday}) {
   const [shiftId,setShiftId]=useState('');
   const eligible=shifts.filter(s=>s.status==='confirmed'||s.status==='active');
   const crew=eligible.find(shift=>shift.id===suggestion?.shift_id);
@@ -17,6 +17,7 @@ function PendingOrder({order,shifts,onAssign,onOpen,canPlan,working,suggestion,r
       <small>{suggestion.uses_live_location?'С учётом геопозиции':'По плану смены'}</small></div>
     <button type="button" disabled={working} onClick={()=>onAssign(order.id,crew.id,order.version,suggestion.trip_number)}>Подтвердить</button>
   </div>}{reason&&!order.reason&&order.address_verified&&<small className="reason">{reason}</small>}
+  {retryToday&&order.address_verified&&<button type="button" disabled={working} onClick={()=>retryToday(order)}>Подобрать рейс на сегодня</button>}
   {canPlan&&eligible.length>0&&<form className="actions" onSubmit={e=>{e.preventDefault();onAssign(order.id,Number(shiftId),order.version);}}>
     <label><span className="sr-only">{'Смена для заказа №'+order.id}</span><select value={shiftId} onChange={e=>setShiftId(e.target.value)} required><option value="">Выбрать смену</option>{eligible.map(s=><option value={s.id} key={s.id}>{s.driver_name}</option>)}</select></label>
     <button type="submit" disabled={!shiftId||working}>Назначить</button>
@@ -77,8 +78,9 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
   async function bringForward(order){
     setBusy(true);setError('');setMessage('');
     try{
-      await send('/orders/'+order.id+'/bring-forward',{version:order.version});
-      setMessage('Заказ №'+order.id+' перенесён на сегодня и назначен на рейс.');
+      const result=await send('/orders/'+order.id+'/bring-forward',{version:order.version});
+      const action=result.moved?'перенесён на сегодня и назначен на рейс':'назначен на рейс сегодня';
+      setMessage(`Заказ №${order.id} ${action}. ${result.driver_name} · рейс ${result.trip_number} · ${minuteText(result.eta)}.`);
     }catch(err){setError(err.message);}finally{refresh();setBusy(false);}
   }
   const base=config.base_address||'Производство в Сальково';
@@ -96,7 +98,7 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
         const stops=visits.filter(o=>o.origin!=='on_site').sort((a,b)=>a.position-b.position);
         const extraSales=visits.filter(o=>o.origin==='on_site');
         return <article className="trip" key={t.id}><div className="trip-head"><div><h3>Рейс {t.number}</h3><small>{stops.length} точек · <span className="measure">{t.planned_water} бут.</span> по плану{t.status==='active'&&<> · на борту <span className="measure">{t.water_left} бут.</span></>}</small></div><span className={'pill '+(t.status==='returned'?'good':'assigned')}>{tripStates[t.status]}</span></div>
-        {t.stock_items?.length>0&&<details><summary>Загрузка по брендам</summary><dl className="detail-list">{t.stock_items.map(item=><React.Fragment key={item.product_id}><dt>{item.name}</dt><dd>План <span className="measure">{item.planned_water} бут.</span>{t.status!=='planned'&&<> · остаток <span className="measure">{item.water_left} бут.</span></>}</dd></React.Fragment>)}</dl></details>}
+        {t.stock_items?.length>0&&<details><summary>Загрузка по брендам</summary><dl className="detail-list">{t.stock_items.map(item=><React.Fragment key={item.product_id}><dt>{item.name}</dt><dd>План <span className="measure">{item.planned_water} бут.</span>{t.status!=='planned'&&<> · остаток <span className="measure">{item.water_left} бут.</span></>}{t.status==='active'&&<> · свободно <span className="measure">{Math.max(0,item.water_left-item.reserved_water)} бут.</span></>}</dd></React.Fragment>)}</dl></details>}
         <ol className="track"><li className="base-stop"><span className="stop-time">{minuteText(t.actual_start)}</span><span className="point-marker"><Icon name="truck" size={15}/></span><div><strong>{base}</strong><small>Загрузка и выезд</small></div></li>
         {stops.map((o,i)=><li key={o.id}><span className="stop-time">{minuteText(o.eta)}</span><span className="point-marker">{i+1}</span><div><button className="link-button" onClick={()=>onOpen(o.id)} aria-label={(i+1)+'. '+o.address}>{o.address}</button>
           <small>{o.name} · <span className="measure">{o.water} бут.</span>{o.status==='delivered'?' · доставлено':o.status==='failed'?' · срыв доставки':''}</small>
@@ -124,12 +126,13 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
     {queue.length?<div className="queue">{queue.map(o=>{
       const suggestion=suggestions.get(o.id);
       return <PendingOrder key={o.id} order={o} shifts={shifts} onAssign={plan} onOpen={onOpen} canPlan={canPlan}
-        working={busy} suggestion={suggestion?.version===o.version?suggestion:null} reason={reasons.get(o.id)}/>;
+        working={busy} suggestion={suggestion?.version===o.version?suggestion:null} reason={reasons.get(o.id)}
+        retryToday={smartToday&&o.can_deliver_today&&o.early_delivery_date===date?bringForward:undefined}/>;
     })}</div>:<Empty title="Все заказы обработаны"/>}
     {canPlan&&date===config.today&&day.early_orders?.length>0&&<section className="early-orders" aria-label="Можно доставить сегодня">
       <h3>Можно доставить сегодня</h3><p>Клиенты согласны на доставку раньше. Заказ перейдёт на сегодня, если для него найдётся рейс.</p>
       {day.early_orders.map(o=><div className="queue-row" key={o.id}><div><strong>№ {o.id} · {o.name}</strong><small>{o.address}</small>
-        <small>Заказ на {new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long'}).format(new Date(o.date+'T12:00:00'))} · {minuteText(o.window_start)}–{minuteText(o.window_end)} · <span className="measure">{o.water} бут.</span></small></div>
+        <small>Заказ на {new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long'}).format(new Date(o.date+'T12:00:00'))} · Приём сегодня {minuteText(o.window_start)}–{minuteText(o.window_end)} · <span className="measure">{o.water} бут.</span></small></div>
         <button disabled={busy} onClick={()=>bringForward(o)}>Подобрать рейс на сегодня</button></div>)}
     </section>}
     </section></div></>;
