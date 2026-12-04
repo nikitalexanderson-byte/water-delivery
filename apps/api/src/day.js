@@ -28,9 +28,12 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
   const visible=!own||published;
   const trips=visible?await rows(tx,`SELECT t.*,
     COALESCE((SELECT sum(water) FROM orders WHERE trip_id=t.id AND origin='office'),0)::int AS planned_water,
-    COALESCE((SELECT sum(full_delta) FROM inventory WHERE trip_id=t.id),0)::int AS water_left,
-    COALESCE((SELECT sum(empty_delta) FROM inventory WHERE trip_id=t.id),0)::int AS empty_collected
+    i.water AS water_left,i.empty AS empty_collected,i.revision AS stock_revision
     FROM trips t JOIN shifts s ON s.id=t.shift_id JOIN accounts a ON a.id=s.driver_id
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(sum(full_delta),0)::int AS water,COALESCE(sum(empty_delta),0)::int AS empty,max(id) AS revision
+      FROM inventory WHERE trip_id=t.id
+    ) i
     WHERE s.date=$1 AND ($2::int IS NULL OR s.driver_id=$2) AND a.team_id=$3
     ORDER BY t.shift_id,t.number`,scope):[];
   const orders=visible?await rows(tx,`SELECT o.*,o.date::text AS date,o.early_delivery_date::text AS early_delivery_date,t.shift_id FROM orders o
@@ -72,6 +75,6 @@ export async function audit(tx,user,event,id,details={}){
 }
 
 export async function stock(tx,tripId){
-  return one(tx,`SELECT COALESCE(sum(full_delta),0)::int AS water,COALESCE(sum(empty_delta),0)::int AS empty
+  return one(tx,`SELECT COALESCE(sum(full_delta),0)::int AS water,COALESCE(sum(empty_delta),0)::int AS empty,max(id) AS revision
     FROM inventory WHERE trip_id=$1`,[tripId]);
 }

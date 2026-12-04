@@ -1,7 +1,7 @@
 import {one} from './db.js';
 import {ensure} from './auth.js';
 import {audit,stock} from './day.js';
-import {deliver} from './execution.js';
+import {correctTripStock,deliver} from './execution.js';
 import {tripStock} from './stock-items.js';
 import {orderLines,saveLines} from './products.js';
 
@@ -31,13 +31,25 @@ export async function onSiteSale(tx,user,id,input,config){
     ensure(point,'Точка этого рейса не найдена',404);
     ensure(['assigned','delivered'].includes(point.status),'Продажа доступна при посещении клиента');
   }
-  const reserved=await one(tx,"SELECT COALESCE(sum(water),0)::int AS water FROM orders WHERE trip_id=$1 AND status='assigned'",[id]);
   const balance=await stock(tx,id);
-  ensure(input.water<=balance.water-reserved.water,'Запас воды зарезервирован для других доставок');
   const basket=await orderLines(tx,input,user.team_id);
   const product=basket.lines[0];
-  const available=(await tripStock(tx,[id])).find(p=>p.product_id===product.product_id);
-  ensure(available && available.water_left-available.reserved_water>=input.water,'Нет свободного остатка: '+product.name);
+  const brands=await tripStock(tx,[id]);
+  if(input.past_sale){
+    // Both the reconstructed balance and the sale are recorded in the same transaction.
+    const counts=new Map(brands.map(p=>[p.product_id,p.water_left]));
+    counts.set(product.product_id,input.past_sale.water_left+input.water);
+    await correctTripStock(tx,user,id,{
+      revision:input.past_sale.revision,empty:balance.empty,
+      items:[...counts].map(([product_id,water])=>({product_id,water})),
+      reason:'Сверка при записи ранее выполненной продажи',
+    });
+  }else{
+    const reserved=await one(tx,"SELECT COALESCE(sum(water),0)::int AS water FROM orders WHERE trip_id=$1 AND status='assigned'",[id]);
+    ensure(input.water<=balance.water-reserved.water,'Запас воды зарезервирован для других доставок');
+    const available=brands.find(p=>p.product_id===product.product_id);
+    ensure(available && available.water_left-available.reserved_water>=input.water,'Нет свободного остатка: '+product.name);
+  }
   let sale;
   if(input.new_customer){
     const {name,phone,address,category}=input.new_customer;
@@ -59,7 +71,9 @@ export async function onSiteSale(tx,user,id,input,config){
       input.payment_method,input.company]);
   await saveLines(tx,sale.id,basket.lines);
   await deliver(tx,user,sale.id,{version:sale.version,empty:input.empty,paid:input.paid});
-  await audit(tx,user,'order.on_site',sale.id,{source_order_id:point?.id??null});
+  await audit(tx,user,'order.on_site',sale.id,{source_order_id:point?.id??null,
+    ...(input.past_sale?{recorded_after_handover:true}:{}),
+  });
   return {ok:true,id:sale.id};
 }
 

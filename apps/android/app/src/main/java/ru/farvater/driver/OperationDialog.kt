@@ -175,10 +175,7 @@ internal fun OperationDialog(
     val visible = brands.filter { it.id in defaults || it.id in added }
     var values by
         rememberSaveable(kind, id, brands.map { it.id }) {
-            mutableStateOf(ArrayList(brands.map {
-                if (!loading) ""
-                else (if (defaults.size == 1 && it.id in defaults) shift.bottleLimit ?: it.expected else it.expected).toString()
-            }))
+            mutableStateOf(ArrayList(List(brands.size) { "" }))
         }
     var time by rememberSaveable { mutableStateOf("") }
     var empty by rememberSaveable { mutableStateOf("") }

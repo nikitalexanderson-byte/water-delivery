@@ -977,3 +977,63 @@ test('Лимит машины 518 запрещает 131 бутыль и раз�
     assert.deepEqual([stock.water_left,stock.reserved_water],[130,130]);
   }finally{now=initial;}
 });
+
+test('Оператор сверяет полные бутыли и тару рейса, сохраняет выдачу и открывает свободный запас',async()=>{
+  const initial=now;
+  now=new Date(localTime('08:00').getTime()+90*86400000);
+  const {today:date}=calendar(config,now);
+  try{
+    const {vehicles}=await success(http('GET','/resources','operator'));
+    const shift=await post('operator','/shifts',{date,driver_id:accounts.driver1.user.id,vehicle_id:vehicles[0].id,
+      start_min:480,end_min:1200});
+    await post('driver1','/shifts/'+shift.id+'/confirm',{});
+    const regular={...details(date),window_start:480,window_end:1100,new_shells:0};
+    const issued=await post('operator','/orders',{...regular,water:40});
+    const reserved=await post('operator','/orders',{...regular,water:10});
+    for (const order of [issued,reserved]) await post('operator','/plan',{date,order_id:order.id,shift_id:shift.id});
+    const [active]= (await day('driver1',date)).trips;
+    await post('driver1','/trips/'+active.id+'/start',{actual_start:480,water:50});
+    const issuedVersion=(await day('driver1',date)).orders.find(o=>o.id===issued.id).version;
+    await post('driver1','/orders/'+issued.id+'/deliver',{version:issuedVersion,empty:40,paid:true});
+    const extra=await post('operator','/orders',{...regular,water:17,can_deliver_today:true,auto_plan_today:true});
+    assert.equal(extra.same_day.trip_number,2);
+    const snapshot=()=>day('operator',date);
+    const before=(await snapshot()).trips[0];
+    const order=(await snapshot()).orders.find(o=>o.id===extra.id);
+    const move=()=>http('POST','/orders/'+extra.id+'/active-trip','operator',{version:order.version},randomUUID());
+    assert.equal((await move()).status,409);
+    assert.deepEqual([before.water_left,before.empty_collected,before.stock_items[0].reserved_water],[10,40,10]);
+
+    const path='/trips/'+active.id+'/stock-correction';
+    const input={revision:before.stock_revision,items:[{product_id:before.stock_items[0].product_id,water:30}],
+      empty:70,reason:'Пересчёт экспедитором после проведённой доставки'};
+    const key=randomUUID();
+    assert.equal((await http('POST',path,'driver1',input,randomUUID())).status,403);
+    assert.equal((await http('POST',path,'operator',{...input,items:[{...input.items[0],water:10000}]},randomUUID())).status,409);
+    assert.deepEqual(await post('operator',path,input,key),{changed:true});
+    assert.deepEqual(await post('operator',path,input,key),{changed:true});
+    assert.equal((await http('POST',path,'operator',input,randomUUID())).status,409);
+    const corrected=(await snapshot()).trips[0];
+    assert.deepEqual([corrected.water_left,corrected.empty_collected,corrected.stock_items[0].reserved_water],[30,70,10]);
+    assert.equal((await execute("SELECT count(*)::int AS total FROM audit WHERE event='trip.stock_adjusted' AND entity_id=$1",[active.id]))[0].total,1);
+    assert.equal((await execute('SELECT count(*)::int AS total FROM receipts WHERE order_id=$1',[issued.id]))[0].total,1);
+    assert.equal((await success(move())).trip_number,1);
+    const updated=(await day('driver1',date)).trips[0];
+    assert.deepEqual([updated.water_left,updated.empty_collected,updated.stock_items[0].reserved_water],[30,70,27]);
+    assert.ok((await day('driver1',date)).order_updates.some(o=>o.order_id===extra.id&&o.kind==='assigned'));
+
+    const salePath='/trips/'+active.id+'/sale';
+    const sale={new_customer:{name:'Продажа по пути',phone:'+70000012320',address:'Учебный проезд, 21',category:'retail'},
+      product_id:input.items[0].product_id,water:40,new_shells:0,water_price:28000,payment_method:'cash',paid:true,empty:3};
+    assert.equal((await http('POST',salePath,'driver1',sale,randomUUID())).status,409);
+    const past={...sale,past_sale:{revision:updated.stock_revision,water_left:30}};
+    const saleKey=randomUUID();
+    const recorded=await post('driver1',salePath,past,saleKey);
+    assert.deepEqual(await post('driver1',salePath,past,saleKey),recorded);
+    assert.equal((await http('POST',salePath,'driver1',past,randomUUID())).status,409);
+    const final=(await day('driver1',date)).trips[0];
+    assert.deepEqual([final.water_left,final.empty_collected,final.stock_items[0].reserved_water],[30,73,27]);
+    assert.deepEqual(await execute('SELECT amount,confirmed FROM receipts WHERE order_id=$1',[recorded.id]),
+      [{amount:1120000,confirmed:true}]);
+  }finally{now=initial;}
+});

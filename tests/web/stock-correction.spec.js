@@ -1,0 +1,86 @@
+import {test,expect} from '@playwright/test';
+
+const password='e2e-farvater-local';
+async function signIn(page,role='dispatcher',url='/'){
+  await page.goto(url);
+  await page.getByLabel('Электронная почта').fill(role+'@farvater.test');
+  await page.getByLabel('Пароль',{exact:true}).fill(password);
+  await page.getByRole('button',{name:'Войти',exact:true}).click();
+  await expect(page.getByRole('heading',{name:url==='/'?'Заказы на день':'Карта рейсов',exact:true})).toBeVisible();
+}
+async function auth(request,role){
+  const response=await request.post('/api/login',{data:{email:role+'@farvater.test',password}});
+  expect(response.ok()).toBeTruthy();
+  return {Authorization:'Bearer '+(await response.json()).token};
+}
+
+test('ручной ввод загрузки, запись состоявшейся продажи и уточнение остатка',async({page,browser,request})=>{
+  const manager=await auth(request,'manager');
+  const operator=await auth(request,'operator');
+  async function post(path,data,headers=manager){
+    const response=await request.post('/api'+path,{headers,data});
+    expect(response.ok(),await response.text()).toBeTruthy();
+    return response.json();
+  }
+  const {today}=await (await request.get('/api/config')).json();
+  const email='driver-stock-correction@farvater.test';
+  const driver=await post('/accounts',{name:'Экспедитор сверки',role:'driver',email,password});
+  const {token}=await post('/login',{email,password},{});
+  const driverHeaders={Authorization:'Bearer '+token};
+  const vehicle=await post('/vehicles',{name:'ГАЗель для сверки',capacity_kg:3200,extra_kg:0,length_mm:4200,
+    body_height_mm:2200,total_height_mm:2500,load_limit_bottles:130});
+  const shift=await post('/shifts',{date:today,driver_id:driver.id,vehicle_id:vehicle.id,start_min:480,end_min:1080});
+  await post('/shifts/'+shift.id+'/confirm',{},driverHeaders);
+  const order=await post('/orders',{name:'Учебный клиент',phone:'+70000000716',address:'Учебный проезд, 18',
+    address_verified:true,date:today,window_start:480,window_end:1080,water:10,water_price:13500,
+    category:'retail',payment_method:'cash'},operator);
+  await post('/plan',{date:today,order_id:order.id,shift_id:shift.id});
+  const desk=await browser.newContext();
+  try{
+    const worker=await desk.newPage();
+    await worker.goto('/?view=shift');
+    await worker.getByLabel('Электронная почта').fill(email);
+    await worker.getByLabel('Пароль',{exact:true}).fill(password);
+    await worker.getByRole('button',{name:'Войти',exact:true}).click();
+    await worker.getByRole('button',{name:'Проверить загрузку и выехать'}).click();
+    const load=worker.getByRole('dialog',{name:'Начать рейс'});
+    await expect(load.getByText(/Лимит машины 130 бут/)).toBeVisible();
+    await expect(load.getByLabel(/фактически загружено/)).toHaveValue('');
+    await load.getByLabel('Фактическое время выезда').fill('08:00');
+    await load.getByLabel(/фактически загружено/).fill('10');
+    await load.getByRole('button',{name:'Начать рейс'}).click();
+    await expect(load).toBeHidden();
+    await worker.getByRole('button',{name:'Продажа на месте',exact:true}).click();
+    const sale=worker.getByRole('dialog',{name:'Продажа на месте'});
+    await expect(sale.getByRole('button',{name:'Записать продажу'})).toBeDisabled();
+    await sale.getByRole('checkbox',{name:'Уже продано, но продажи ещё нет в WaySlate'}).check();
+    await sale.getByLabel('Имя клиента').fill('Учебная продажа');
+    await sale.getByLabel('Телефон').fill('+70000042716');
+    await sale.getByLabel('Адрес выдачи').fill('Учебный проезд, 19');
+    await sale.getByLabel('Выдано воды, бут.').fill('40');
+    await sale.getByLabel('Цена за бутыль, ₽').fill('280');
+    await sale.getByLabel('Осталось полных бутылей этого бренда в машине, шт.').fill('30');
+    await sale.getByLabel('Принято пустой тары, шт.').fill('3');
+    await sale.getByLabel('Получена ли оплата').selectOption('yes');
+    await sale.getByRole('button',{name:'Записать продажу'}).click();
+    await expect(sale).toBeHidden();
+    await expect(worker.getByRole('region',{name:'Продажи на месте'})).toContainText('Учебная продажа');
+    const driverDay=await (await request.get('/api/day?date='+today,{headers:driverHeaders})).json();
+    expect(driverDay.trips[0]).toMatchObject({water_left:30,empty_collected:3});
+
+    await signIn(page,'operator');
+    await page.getByRole('navigation').getByText('Маршруты',{exact:true}).click();
+    await page.getByRole('button',{name:/Экспедитор сверки.*ГАЗель для сверки/}).click();
+    await page.getByRole('button',{name:'Уточнить остаток на борту'}).click();
+    const correction=page.getByRole('dialog',{name:'Уточнить остаток на борту'});
+    await correction.getByLabel(/полные бутыли/).fill('30');
+    await correction.getByLabel('Пустая тара на борту, шт.').fill('70');
+    await correction.getByLabel('Причина уточнения').fill('Экспедитор пересчитал остаток');
+    await correction.getByRole('button',{name:'Сохранить остаток'}).click();
+    await expect(correction).toBeHidden();
+    await page.getByText('Загрузка по брендам',{exact:true}).click();
+    await expect(page.getByText(/свободно 20 бут/)).toBeVisible();
+    await page.getByRole('button',{name:'Уточнить остаток на борту'}).click();
+    await expect(correction.getByLabel('Пустая тара на борту, шт.')).toHaveValue('70');
+  }finally{await desk.close();}
+});

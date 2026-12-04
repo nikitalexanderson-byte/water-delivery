@@ -72,9 +72,9 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
             min={minuteText(kind==='start'?shift.start_min:target.actual_start)}
             max={kind==='start'?minuteText(shift.end_min-1):undefined} required/>
         </Field>}
-        {stock.map(p=><Quantity key={p.product_id} label={p.name+(kind==='start'?' · фактически загружено, полные бутыли':' · полные бутыли')}
-          name={'product-'+p.product_id} min={kind==='start'?p.reserved_water:0}
-          initial={kind==='start'?(target.stock_items.length===1&&p.reserved_water>0?shift.load_limit_bottles??p.reserved_water:p.reserved_water):undefined}/>)}
+        {stock.map(p=><Quantity key={p.product_id}
+          label={p.name+(kind==='start'?' · фактически загружено, полные бутыли (по плану '+p.reserved_water+')':' · полные бутыли')}
+          name={'product-'+p.product_id} min={kind==='start'?p.reserved_water:0}/>)}
         {kind==='start'&&<p className="sub wide">По плану {target.planned_water} бут.{shift.load_limit_bottles!=null&&` Лимит машины ${shift.load_limit_bottles} бут.`} Укажите всё, что фактически загрузили, включая запас.</p>}
         {spareOptions.length>0&&<details className="wide"><summary>Добавить воду в запас</summary>
           {spareOptions.map(p=><label key={p.id} className="check"><input type="checkbox" checked={extraBrands.includes(p.id)}
@@ -105,7 +105,10 @@ function saleOptions(trip, products) {
 }
 
 function SaleForm({trip,stop,products,shellPrice,busy,error,close,submit}) {
-  const options=saleOptions(trip,products);
+  const freeOptions=saleOptions(trip,products);
+  const stockRevision=useRef(trip.stock_revision);
+  const [past,setPast]=useState(false);
+  const options=past?products:freeOptions;
   const [brand,setBrand]=useState(options[0]?.id);
   const [payment,setPayment]=useState(stop?.payment_method??'cash');
   const product=options.find(option=>option.id===brand);
@@ -113,6 +116,10 @@ function SaleForm({trip,stop,products,shellPrice,busy,error,close,submit}) {
   const [shells,setShells]=useState('0');
   const [price,setPrice]=useState(product?String(product.water_price/100):'');
   const total=Number(water)*Math.round(Number(price)*100)+Number(shells)*shellPrice;
+  function chooseProduct(next) {
+    setBrand(next?.id);
+    setPrice(next?String(next.water_price/100):'');
+  }
   function save(event){
     event.preventDefault();
     const form=new FormData(event.currentTarget);
@@ -122,7 +129,8 @@ function SaleForm({trip,stop,products,shellPrice,busy,error,close,submit}) {
       address:value('address'),category:value('category')}};
     submit('sale',trip,{...customer,product_id:product.id,water:count('water'),new_shells:count('shells'),
       empty:count('empty'),water_price:Math.round(count('price')*100),payment_method:payment,
-      company:payment==='bank'?value('company'):'',paid:value('paid')==='yes'});
+      company:payment==='bank'?value('company'):'',paid:value('paid')==='yes',
+      ...(past?{past_sale:{revision:stockRevision.current,water_left:count('water_left')}}:{})});
   }
   return <Dialog title={operations.sale} close={close}>
     <form onSubmit={save}>
@@ -133,15 +141,23 @@ function SaleForm({trip,stop,products,shellPrice,busy,error,close,submit}) {
           <Field label="Адрес выдачи" wide><input name="address" required maxLength={300}/></Field>
           <Field label="Категория"><select name="category"><option value="retail">Розница</option><option value="wholesale">Опт</option></select></Field>
         </>}
-        <Field label="Свободная вода" wide><select value={product?.id??''} onChange={event=>{
-          const next=options.find(option=>option.id===Number(event.target.value));
-          setBrand(next.id);setPrice(String(next.water_price/100));
-        }} required>
+        {stockRevision.current!=null&&<label className="check wide"><input type="checkbox" checked={past} onChange={event=>{
+          const checked=event.target.checked;
+          const next=checked?products:freeOptions;
+          setPast(checked);
+          if(!next.some(p=>p.id===brand))chooseProduct(next[0]);
+        }}/>Уже продано, но продажи ещё нет в WaySlate</label>}
+        <Field label={past?'Бренд проданной воды':'Свободная вода'} wide><select value={product?.id??''}
+          onChange={event=>chooseProduct(options.find(option=>option.id===Number(event.target.value)))} required>
           {!product&&<option value="" disabled>Выберите бренд</option>}
-          {options.map(option=><option key={option.id} value={option.id}>{option.name} · {option.free} бут.</option>)}
+          {options.map(option=><option key={option.id} value={option.id}>{option.name}{!past&&' · '+option.free+' бут.'}</option>)}
         </select></Field>
-        <Quantity label="Выдано воды, бут." name="water" min={1} max={product?.free??0} value={water} onChange={setWater}/>
+        <Quantity label="Выдано воды, бут." name="water" min={1} max={past?10000:product?.free??0} value={water} onChange={setWater}/>
         <Quantity label="Цена за бутыль, ₽" name="price" max={100000} step={0.01} value={price} onChange={setPrice}/>
+        {past&&<div className="wide">
+          <Quantity label="Осталось полных бутылей этого бренда в машине, шт." name="water_left"/>
+          <small className="sub">Введите фактический остаток после выдачи. Пустую тару укажите только по этой продаже.</small>
+        </div>}
         <Quantity label={'Продано новой тары по '+money(shellPrice)+', шт.'} name="shells" max={Number(water)} value={shells} onChange={setShells}/>
         <Quantity label="Принято пустой тары, шт." name="empty" initial={0}/>
         <Field label="Способ оплаты"><select value={payment} onChange={event=>setPayment(event.target.value)}>

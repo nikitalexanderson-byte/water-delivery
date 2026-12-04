@@ -52,6 +52,36 @@ export async function startTrip(tx,user,id,input,config,now){
   await audit(tx,user,'trip.started',id,input);
   return shift.id;
 }
+
+export async function correctTripStock(tx,user,id,input){
+  const trip=await one(tx,`SELECT t.status,s.status AS shift_status,v.capacity_kg,v.extra_kg,v.load_limit_bottles
+    FROM trips t JOIN shifts s ON s.id=t.shift_id JOIN vehicles v ON v.id=s.vehicle_id
+    JOIN accounts a ON a.id=s.driver_id WHERE t.id=$1 AND a.team_id=$2 AND v.team_id=$2`,[id,user.team_id]);
+  ensure(trip,'Рейс не найден',404);
+  ensure(trip.status==='active'&&trip.shift_status==='active','Уточнить остаток можно только в рейсе со статусом «В пути»');
+  const balance=await stock(tx,id);
+  ensure(balance.revision===input.revision,'Остаток изменился. Закройте окно, обновите данные и сверьте остаток заново');
+  const before=await tripStock(tx,[id]);
+  const water=input.items.reduce((sum,item)=>sum+item.water,0);
+  const {counts,products}=await countedItems(tx,{items:input.items,water},before,false,user.team_id);
+  ensure(before.every(row=>counts.has(row.product_id)),'Укажите остаток по каждому бренду, в том числе нулевой',400);
+  const limit=maxTripWater(trip);
+  ensure(water<=limit,`Остаток превышает грузоподъёмность или лимит автомобиля. Максимум ${limit} бут.`);
+  const previous=new Map(before.map(row=>[row.product_id,row.water_left]));
+  const entries=products.map(({id:product_id,name})=>{
+    const recorded=previous.get(product_id)??0;
+    return {product_id,name,before:recorded,after:counts.get(product_id)};
+  }).filter(item=>item.after!==item.before);
+  const emptyDelta=input.empty-balance.empty;
+  if(!entries.length&&!emptyDelta)return {changed:false};
+  const movement=await one(tx,`INSERT INTO inventory(trip_id,kind,full_delta,empty_delta)
+    VALUES($1,'adjustment',$2,$3) RETURNING id`,[id,water-balance.water,emptyDelta]);
+  await recordItems(tx,movement.id,entries.map(item=>[item.product_id,item.after-item.before]),1);
+  await audit(tx,user,'trip.stock_adjusted',id,{inventory_id:movement.id,reason:input.reason,items:entries,
+    empty:{before:balance.empty,after:input.empty}});
+  return {changed:true};
+}
+
 async function assignedOrder(tx,user,id,version){
   const order=await one(tx,`SELECT o.*,t.status AS trip_status,s.has_loader FROM orders o JOIN trips t ON o.trip_id=t.id
     JOIN shifts s ON t.shift_id=s.id JOIN customers c ON c.id=o.customer_id

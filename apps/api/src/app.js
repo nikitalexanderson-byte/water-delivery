@@ -11,7 +11,7 @@ import {findCustomers,readCustomerHistory} from './customers.js';
 import {createPlaceSearch,PlaceSearchError} from './places.js';
 import {createRoadRouter,exampleStops,tripStops} from './road-routes.js';
 import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,refreshShiftPlan,suggestAssignments} from './orders.js';
-import {confirmShift,startTrip,arrive,deliver,returnTrip,settle} from './execution.js';
+import {confirmShift,startTrip,correctTripStock,arrive,deliver,returnTrip,settle} from './execution.js';
 import {reportCsv} from './csv.js';
 import {catalog,createProduct,editProduct} from './products.js';
 import {failDelivery,onSiteSale} from './outcomes.js';
@@ -292,7 +292,8 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     if(limit!=null&&limit!==vehicle.load_limit_bottles){
       ensure(!await one(tx,`SELECT 1 FROM trips t JOIN shifts s ON t.shift_id=s.id WHERE s.vehicle_id=$1 AND (
         (t.status='planned' AND (SELECT COALESCE(sum(o.water),0) FROM orders o WHERE o.trip_id=t.id AND o.status='assigned')>$2) OR
-        (t.status='active' AND EXISTS(SELECT 1 FROM inventory i WHERE i.trip_id=t.id AND i.kind='load' AND i.full_delta>$2)))`,[id,limit]),
+        (t.status='active' AND ((SELECT COALESCE(sum(i.full_delta),0) FROM inventory i WHERE i.trip_id=t.id)>$2 OR
+          EXISTS(SELECT 1 FROM inventory i WHERE i.trip_id=t.id AND i.kind='load' AND i.full_delta>$2))))`,[id,limit]),
         'В текущем или запланированном рейсе уже больше бутылей, чем в новом лимите');
     }
     await tx.query('UPDATE vehicles SET total_height_mm=$1,extra_kg=$2,load_limit_bottles=$3 WHERE id=$4',
@@ -302,6 +303,8 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
   action('/orders',office,v.order,(tx,u,b)=>createOrder(tx,u,b,teamConfig(u),clock()));
   action('/orders/:id/bring-forward',office,v.version,(tx,u,b,r)=>bringForward(tx,u,idOf(r),b,teamConfig(u),clock()));
   action('/orders/:id/active-trip',office,v.version,(tx,u,b,r)=>moveIntoActiveTrip(tx,u,idOf(r),b,teamConfig(u),clock()));
+  action('/trips/:id/stock-correction',office,v.stockCorrection,
+    (tx,u,b,r)=>correctTripStock(tx,u,idOf(r),b),{repeat:true});
   action('/orders/:id',office,v.orderEdit,async(tx,u,b,r)=>{
     const settings=teamConfig(u),now=clock();
     const result=await changeOrder(tx,u,idOf(r),b,'edit',settings,now);

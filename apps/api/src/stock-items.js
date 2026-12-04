@@ -36,7 +36,7 @@ export async function countedItems(tx,input,known,allowArchived,teamId){
 }
 
 export async function recordItems(tx,inventoryId,entries,sign){
-  const values=[...entries].filter(([,water])=>water>0).map(([product_id,water])=>({product_id,delta:water*sign}));
+  const values=[...entries].filter(([,water])=>water!==0).map(([product_id,water])=>({product_id,delta:water*sign}));
   await tx.query(`INSERT INTO inventory_items(inventory_id,product_id,full_delta)
     SELECT $1,product_id,delta FROM jsonb_to_recordset($2::jsonb) AS item(product_id int,delta int)`,[inventoryId,JSON.stringify(values)]);
 }

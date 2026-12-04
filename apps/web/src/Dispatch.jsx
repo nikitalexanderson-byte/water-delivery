@@ -24,7 +24,7 @@ function PendingOrder({order,shifts,onAssign,onOpen,canPlan,working,suggestion,r
   </form>}</div>;
 }
 
-export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit}) {
+export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit,onCorrectStock}) {
   const [selectedId,select]=useState(null);
   const [message,setMessage]=useState('');
   const [error,setError]=useState('');
@@ -99,6 +99,9 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
         const extraSales=visits.filter(o=>o.origin==='on_site');
         return <article className="trip" key={t.id}><div className="trip-head"><div><h3>Рейс {t.number}</h3><small>{stops.length} точек · <span className="measure">{t.planned_water} бут.</span> по плану{t.status==='active'&&<> · на борту <span className="measure">{t.water_left} бут.</span></>}</small></div><span className={'pill '+(t.status==='returned'?'good':'assigned')}>{tripStates[t.status]}</span></div>
         {t.stock_items?.length>0&&<details><summary>Загрузка по брендам</summary><dl className="detail-list">{t.stock_items.map(item=><React.Fragment key={item.product_id}><dt>{item.name}</dt><dd>План <span className="measure">{item.planned_water} бут.</span>{t.status!=='planned'&&<> · остаток <span className="measure">{item.water_left} бут.</span></>}{t.status==='active'&&<> · свободно <span className="measure">{Math.max(0,item.water_left-item.reserved_water)} бут.</span></>}</dd></React.Fragment>)}</dl></details>}
+        {canPlan&&t.status==='active'&&t.stock_revision!=null&&<div className="actions">
+          <button type="button" onClick={()=>onCorrectStock(t,shift)}>Уточнить остаток на борту</button>
+        </div>}
         <ol className="track"><li className="base-stop"><span className="stop-time">{minuteText(t.actual_start)}</span><span className="point-marker"><Icon name="truck" size={15}/></span><div><strong>{base}</strong><small>Загрузка и выезд</small></div></li>
         {stops.map((o,i)=><li key={o.id}><span className="stop-time">{minuteText(o.eta)}</span><span className="point-marker">{i+1}</span><div><button className="link-button" onClick={()=>onOpen(o.id)} aria-label={(i+1)+'. '+o.address}>{o.address}</button>
           <small>{o.name} · <span className="measure">{o.water} бут.</span>{o.status==='delivered'?' · доставлено':o.status==='failed'?' · срыв доставки':''}</small>

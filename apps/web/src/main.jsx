@@ -8,6 +8,7 @@ import {DriverOperations,DriverOrderUpdates,DriverShift,DriverStopActions} from 
 import {DriverTrackingPanel,useDriverTracking} from './DriverTracking';
 import {Reports} from './Reports';
 import {Resources} from './Resources';
+import {TripStockCorrection} from './TripStockCorrection';
 import {PasswordDialog} from './PasswordDialog';
 import {Catalog,ProductDialog} from './Catalog';
 import {Registration} from './Registration';
@@ -154,7 +155,8 @@ function Workspace({session,exit,theme,toggle}) {
   {day&&config&&tab==='shift'&&user.role==='driver'&&<DriverShift key={date} day={day} date={date}
     config={config} onMap={()=>navigate('atlas')} onOpen={openOrder} open={openDriverAction}/>}
   {day&&tab==='customers'&&editable&&<Customers get={get} onRepeat={previous=>setDialog({kind:'new',previous})}/>}
-  {day&&tab==='routes'&&<Dispatch key={date} day={day} date={date} config={config} canPlan={canPlan} get={get} send={send} refresh={refresh} onOpen={openOrder} onEdit={editable?editOrder:undefined}/>}
+  {day&&tab==='routes'&&<Dispatch key={date} day={day} date={date} config={config} canPlan={canPlan} get={get} send={send} refresh={refresh} onOpen={openOrder} onEdit={editable?editOrder:undefined}
+    onCorrectStock={(trip,shift)=>setDialog({kind:'stock-correction',trip,shift})}/>}
   {day&&tab==='atlas'&&<React.Suspense fallback={<p role="status">Открываем карту рейсов…</p>}><RouteAtlas key={date+':'+demo} day={day} date={date} config={config} get={get} demo={demo} setDemo={next=>navigate('atlas',next)} onOpen={openOrder}
     driver={driver} driverToday={driverToday} onDriverAction={openDriverAction}
     locationControls={activeTrip&&<DriverTrackingPanel tracking={tracking}/>}
@@ -173,6 +175,8 @@ function Workspace({session,exit,theme,toggle}) {
   {day&&(dialog?.kind==='new'||dialog?.kind==='edit')&&<NewOrder date={dialog.kind==='edit'?dialog.previous.date:date} editing={dialog.kind==='edit'} previous={dialog.previous} locate={dialog.locate} get={get} products={day.products||[]} config={config} send={send} close={()=>setDialog(null)} saved={saved}/>}
   {day&&dialog?.kind==='product'&&<ProductDialog product={dialog.product} send={send} close={()=>setDialog(null)} saved={note=>saved(date,note)}/>}
   {day&&dialog?.kind==='resources'&&<Resources date={date} get={get} send={send} close={()=>setDialog(null)} refresh={saved} canEditVehicles={administrator}/>}
+  {day&&dialog?.kind==='stock-correction'&&<TripStockCorrection trip={dialog.trip} shift={dialog.shift} products={day.products}
+    send={send} close={()=>setDialog(null)} saved={note=>saved(date,note)}/>}
   {day&&['employee','vehicle'].includes(dialog?.kind)&&<Registration kind={dialog.kind} send={send} close={()=>setDialog(null)} saved={note=>saved(date,note)}/>}
   {order&&dialog?.kind==='order'&&<OrderDetail key={order.id} order={order} trip={orderTrip} shift={day.shifts.find(s=>s.id===order.shift_id)} shifts={day.shifts} canPlan={canPlan} editable={editable} send={send} close={()=>setDialog(null)} saved={saved} repeat={previous=>setDialog({kind:'new',previous})} edit={editOrder}
     canUseActiveTrip={canPlan&&date===config?.today&&day.trips.some(t=>t.status==='active')}
