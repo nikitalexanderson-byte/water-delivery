@@ -14,7 +14,7 @@ async function auth(request,role){
   return {Authorization:'Bearer '+(await response.json()).token};
 }
 
-test('загрузка по согласованию, прошлая продажа воды, помпы и уточнение остатка',async({page,browser,request})=>{
+test('загрузка по согласованию, продажа, сверка остатка и итоги за день',async({page,browser,request})=>{
   const manager=await auth(request,'manager');
   const operator=await auth(request,'operator');
   async function post(path,data,headers=manager){
@@ -33,7 +33,7 @@ test('загрузка по согласованию, прошлая прода�
   await post('/shifts/'+shift.id+'/confirm',{},driverHeaders);
   const order=await post('/orders',{name:'Учебный клиент',phone:'+70000000716',address:'Учебный проезд, 18',
     address_verified:true,date:today,window_start:480,window_end:950,water:10,water_price:13500,
-    category:'retail',payment_method:'cash'},operator);
+    category:'retail',payment_method:'bank',company:'Учебная компания'},operator);
   const extra=await post('/orders',{name:'Точка из очереди',phone:'+70000000726',address:'Учебный проезд, 20',
     address_verified:true,date:today,window_start:480,window_end:1080,water:5,water_price:13500,
     category:'retail',payment_method:'cash'},operator);
@@ -102,6 +102,8 @@ test('загрузка по согласованию, прошлая прода�
     const pump=worker.getByRole('dialog',{name:'Продажа помпы'});
     await pump.getByLabel('Адрес продажи').fill('Учебный проезд, 22');
     await expect(pump.getByLabel('Цена за помпу, ₽')).toHaveValue('600');
+    await pump.getByLabel('Способ оплаты').selectOption('bank');
+    await pump.getByLabel('Название компании').fill('Учебная компания');
     await pump.getByLabel('Получена ли оплата').selectOption('yes');
     await pump.getByRole('button',{name:'Записать продажу'}).click();
     await expect(pump).toBeHidden();
@@ -111,15 +113,23 @@ test('загрузка по согласованию, прошлая прода�
     await page.getByRole('button',{name:/Экспедитор сверки.*ГАЗель для сверки/}).click();
     await page.getByRole('button',{name:'Уточнить остаток на борту'}).click();
     const correction=page.getByRole('dialog',{name:'Уточнить остаток на борту'});
-    await correction.getByLabel(/полные бутыли/).fill('30');
-    await correction.getByLabel('Пустая тара на борту, шт.').fill('70');
+    const fullBottles=correction.getByLabel(/пересчитано полных бутылей/);
+    const emptyBottles=correction.getByLabel('Пересчитано пустых бутылей, шт.');
+    await expect(fullBottles).toHaveValue('');
+    await expect(emptyBottles).toHaveValue('');
+    await expect(fullBottles).toHaveAccessibleDescription(/По учёту WaySlate 30 бут/);
+    await expect(emptyBottles).toHaveAccessibleDescription(/По учёту WaySlate 3 шт/);
     await correction.getByLabel('Причина уточнения').fill('Экспедитор пересчитал остаток');
+    await correction.getByRole('button',{name:'Сохранить остаток'}).click();
+    await expect(correction.getByRole('alert')).toContainText('Введите хотя бы один остаток');
+    await emptyBottles.fill('70');
     await correction.getByRole('button',{name:'Сохранить остаток'}).click();
     await expect(correction).toBeHidden();
     await page.getByText('Загрузка по брендам',{exact:true}).click();
     await expect(page.getByText(/свободно 20 бут/)).toBeVisible();
     await page.getByRole('button',{name:'Уточнить остаток на борту'}).click();
-    await expect(correction.getByLabel('Пустая тара на борту, шт.')).toHaveValue('70');
+    await expect(emptyBottles).toHaveAccessibleDescription(/По учёту WaySlate 70 шт/);
+    await correction.getByRole('button',{name:'Закрыть',exact:true}).click();
 
     await worker.getByRole('button',{name:'Подтвердить доставку',exact:true}).click();
     const delivery=worker.getByRole('dialog',{name:/Подтвердить доставку · заказ/});
@@ -128,12 +138,40 @@ test('загрузка по согласованию, прошлая прода�
     await actual.fill('7');
     await expect(delivery.getByLabel(/Оплата/)).toHaveAccessibleName(/945/);
     await delivery.getByLabel('Принято пустой тары, шт.').fill('2');
-    await delivery.getByLabel(/Оплата/).selectOption('yes');
+    await delivery.getByLabel(/Оплата/).selectOption('no');
     await delivery.getByRole('button',{name:'Подтвердить доставку',exact:true}).click();
     await expect(delivery).toBeHidden();
     const completed=await (await request.get('/api/day?date='+today,{headers:driverHeaders})).json();
     expect(completed.orders.find(item=>item.id===order.id)).toMatchObject({status:'delivered',water:7,delivery_plan:{water:10}});
     expect(completed.trips[0]).toMatchObject({water_left:23,empty_collected:72,planned_water:10});
+    expect(completed.sales_summary).toEqual({deliveries:{count:1,water:7},on_site:{count:1,water:40},
+      pumps:{quantity:2,amount:120000},payments:{cash:1180000,bank:60000,unpaid:94500},bank_water:7});
+    await navigation.getByRole('button',{name:'Заказы',exact:true}).click();
+    const overview=worker.getByRole('region',{name:'Итоги за день'});
+    await expect(overview.getByRole('img',{name:'Доставлено 1 из 1'})).toBeVisible();
+    await expect(overview.locator('.volume-stat strong')).toHaveText(/47 бут\./);
+    await expect(overview).toContainText(/Продано по пути\s*Операций 1\s*40 бут/);
+    await expect(overview).toContainText(/Помпы\s*2 шт\./);
+    await expect(overview).toContainText(/Наличные получены\s*11\s800/);
+    await expect(overview).toContainText(/Выдано по безналу\s*7 бут/);
+    await expect(overview).not.toContainText('600');
+    const bankRow=worker.getByRole('row').filter({has:worker.getByRole('button',{name:'Открыть заказ №'+order.id,exact:true})});
+    await expect(bankRow).toContainText('Безнал');
+    await expect(bankRow).not.toContainText('945');
+
+    await page.getByRole('navigation',{name:'Разделы'}).getByRole('button',{name:'Заказы',exact:true}).click();
+    const officeOverview=page.getByRole('region',{name:'Итоги за день'});
+    const refreshed=page.waitForResponse(response=>response.url().includes('/api/day?')&&response.ok());
+    await page.getByRole('button',{name:'Обновить данные'}).click();
+    const officeDay=await (await refreshed).json();
+    expect(officeDay.orders.find(item=>item.id===order.id)).toMatchObject({status:'delivered',paid:false});
+    await expect(officeOverview).toContainText('Сумма продаж');
+    await expect(officeOverview).toContainText(/Помпы\s*2 шт\. · 1\s200/);
+    const currency=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:0});
+    for(const [label,key] of [['Наличные','cash'],['Безнал','bank'],['Ожидается оплата','unpaid']]){
+      const line=officeOverview.locator('.overview-breakdown > div').filter({has:page.getByText(label,{exact:true})});
+      await expect(line.locator('dd')).toHaveText(currency.format(officeDay.sales_summary.payments[key]/100));
+    }
   }finally{await desk.close();}
 });
 

@@ -10,6 +10,29 @@ function customerAtAddress(order) {
   return JSON.stringify([customer,address]);
 }
 
+export function summarizeSales(orders,pumps) {
+  const deliveries={count:0,water:0};
+  const on_site={count:0,water:0};
+  const pumpSales={quantity:0,amount:0};
+  const payments={cash:0,bank:0,unpaid:0};
+  let bank_water=0;
+  for(const order of orders){
+    if(order.status!=='delivered')continue;
+    const category=order.origin==='on_site'?on_site:deliveries;
+    category.count++;
+    category.water+=order.water;
+    if(order.payment_method==='bank')bank_water+=order.water;
+    payments[order.paid?order.payment_method:'unpaid']+=Number(order.total);
+  }
+  for(const pump of pumps){
+    const amount=Number(pump.amount);
+    pumpSales.quantity+=pump.quantity;
+    pumpSales.amount+=amount;
+    payments[pump.paid?pump.payment_method:'unpaid']+=amount;
+  }
+  return {deliveries,on_site,pumps:pumpSales,payments,bank_water};
+}
+
 export function groupTripSales(orders,pumps) {
   const delivered=orders.filter(order=>order.status==='delivered');
   const planned=orders.filter(order=>order.origin==='office'&&['assigned','delivered'].includes(order.status));

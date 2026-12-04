@@ -96,7 +96,8 @@ internal data class OrderUpdate(val orderId: Int, val version: Int, val kind: St
 }
 
 internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: List<Stop>, val report: Report?,
-    val products: List<Product>, val orderUpdates: List<OrderUpdate> = emptyList(), val pumpPrice: Long? = null) {
+    val products: List<Product>, val orderUpdates: List<OrderUpdate> = emptyList(), val pumpPrice: Long? = null,
+    val salesSummary: DaySales = DaySales.fromRecords(stops, trips)) {
     fun sales(trip: Trip): List<SaleOption> {
         val reserved = stops.filter { it.tripId == trip.id && it.status == "assigned" }.flatMap { it.items }
         return saleOptions(products, trip.stock, reserved)
@@ -168,7 +169,8 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
                 OrderUpdate(it.getInt("order_id"), it.getInt("version"), it.optString("kind", "edited"))
             }.orEmpty().groupBy { it.orderId }.values.map { versions -> versions.maxBy { it.version } }
             return Day(shift, trips, stops, report, products, updates,
-                data.optLong("pump_price", -1).takeIf { it > 0 })
+                data.optLong("pump_price", -1).takeIf { it > 0 },
+                data.optJSONObject("sales_summary")?.let(DaySales::parse) ?: DaySales.fromRecords(stops, trips))
         }
     }
 }

@@ -69,6 +69,30 @@ class WorkspaceTest {
     }
 
     @Test
+    fun dayTotalsIncludePumpOnceAndSeparatePaymentsOnOldAndNewSnapshots() {
+        val data = JSONObject("""{"shifts":[],"orders":[],"trips":[],"reports":[],"sales_summary":{
+            "deliveries":{"count":2,"water":66},"on_site":{"count":3,"water":23},
+            "pumps":{"quantity":1,"amount":30000},"payments":{"cash":2034000,"bank":475000,"unpaid":0},
+            "bank_water":16}}""")
+        val fromServer = Day.parse(data).salesSummary
+        val fromCachedRecords = day(
+            trips = listOf(trip.copy(pumpSales = listOf(PumpSale("Учебный адрес", 1, 30000, true, false)))),
+            stops = listOf(
+                stop(1, "delivered").copy(water = 50, total = 1390000, paid = true),
+                stop(2, "delivered").copy(water = 16, total = 475000, paid = true, bank = true),
+                stop(3, "delivered").copy(water = 3, total = 84000, paid = true, onSite = true),
+                stop(4, "delivered").copy(water = 10, total = 280000, paid = true, onSite = true),
+                stop(5, "delivered").copy(water = 10, total = 250000, paid = true, onSite = true),
+                stop(6, "assigned"),
+            ),
+        ).salesSummary
+        assertEquals(fromServer, fromCachedRecords)
+        assertEquals(89, fromServer.water)
+        assertEquals(2034000L, fromServer.cash)
+        assertEquals(16, fromServer.bankWater)
+    }
+
+    @Test
     fun mapOrderLinksOpenOnlyStopsShownOnTheMap() {
         val prefix = MAP_URL.substringBeforeLast('/') + "/open-order/"
         assertEquals(17, mapOrderId(prefix + "17", setOf(17)) ?: 0)

@@ -15,11 +15,23 @@ export function TripStockCorrection({trip,shift,products,send,close,saved}) {
   async function save(event) {
     event.preventDefault();
     const form=new FormData(event.currentTarget);
+    const enteredWater=brands.map(brand=>form.get('water-'+brand.product_id));
+    const enteredEmpty=form.get('empty');
+    const reason=String(form.get('reason')).trim();
+    if(enteredWater.every(value=>value==='')&&enteredEmpty===''){
+      setError('Введите хотя бы один остаток, который подтвердил экспедитор.');
+      return;
+    }
+    if(!reason){
+      setError('Коротко напишите, почему уточняете остаток.');
+      return;
+    }
     const input={
       revision:trip.stock_revision,
-      items:brands.map(p=>({product_id:p.product_id,water:Number(form.get('water-'+p.product_id))})),
-      empty:Number(form.get('empty')),
-      reason:String(form.get('reason')).trim(),
+      items:brands.map((brand,index)=>({product_id:brand.product_id,
+        water:enteredWater[index]===''?brand.water_left:Number(enteredWater[index])})),
+      empty:enteredEmpty===''?trip.empty_collected:Number(enteredEmpty),
+      reason,
     };
     const signature=JSON.stringify(input);
     if(attempt.current?.signature!==signature)attempt.current={signature,key:crypto.randomUUID()};
@@ -27,7 +39,7 @@ export function TripStockCorrection({trip,shift,products,send,close,saved}) {
     setBusy(true);
     try {
       const {changed}=await send('/trips/'+trip.id+'/stock-correction',input,'POST',attempt.current.key);
-      saved(changed?'Остаток на борту уточнён. Можно повторить перенос заказа.':'Остаток на борту совпадает с учётом.');
+      saved(changed?'Остаток сохранён. Свободный запас для новых заказов пересчитан.':'Введённый остаток совпадает с учётом WaySlate.');
     }catch(err){
       setError(err.message);
     }finally{
@@ -39,29 +51,29 @@ export function TripStockCorrection({trip,shift,products,send,close,saved}) {
     <form onSubmit={save}>
       <div className="form-body">
         <p><b>Рейс {trip.number}</b> · {shift.driver_name} · {shift.vehicle_name}</p>
-        <p className="sub">Сначала оформите уже выполненные доставки и продажи, включая принятую по ним тару.
-          Затем внесите текущий остаток, который подтвердил экспедитор.</p>
+        <p>Попросите экспедитора пересчитать бутыли в машине после того, как он запишет выполненные доставки и продажи.</p>
+        <p className="sub">Введите количества, которые он подтвердил. Пустое поле сохраняет остаток по учёту WaySlate.</p>
         <fieldset disabled={busy}><legend>Фактический остаток в машине</legend>
           <div className="form-grid">
             {brands.map(p=><div key={p.product_id} className="wide">
-              <Field label={p.name+' · полные бутыли'}>
+              <Field label={p.name+' · пересчитано полных бутылей, шт.'}>
                 <input name={'water-'+p.product_id} type="number" inputMode="numeric" min="0" max="10000" step="1"
-                  placeholder={String(p.water_left)} required/>
+                  aria-describedby={'stock-book-'+p.product_id}/>
               </Field>
-              <small className="sub">По учёту {p.water_left} бут. · в резерве {p.reserved_water} бут.</small>
+              <small className="sub" id={'stock-book-'+p.product_id}>По учёту WaySlate {p.water_left} бут. · из них в резерве {p.reserved_water} бут.</small>
             </div>)}
             {available.length>0&&<details className="wide"><summary>Добавить другой бренд</summary>
               {available.map(p=><label key={p.id} className="check"><input type="checkbox" checked={added.includes(p.id)}
                 onChange={event=>setAdded(ids=>event.target.checked?[...ids,p.id]:ids.filter(id=>id!==p.id))}/>{p.name}</label>)}
             </details>}
             <div className="wide">
-              <Field label="Пустая тара на борту, шт.">
-                <input name="empty" type="number" inputMode="numeric" min="0" max="10000" step="1"
-                  defaultValue={trip.empty_collected} required/>
+              <Field label="Пересчитано пустых бутылей, шт.">
+                <input name="empty" type="number" inputMode="numeric" min="0" max="10000" step="1" aria-describedby="stock-empty-book"/>
               </Field>
-              <small className="sub">Укажите всю пустую тару в машине. Оставьте число без изменения, если уточняете только воду.</small>
+              <small className="sub" id="stock-empty-book">По учёту WaySlate {trip.empty_collected} шт. пустой тары.</small>
             </div>
-            <Field label="Причина уточнения" wide><textarea name="reason" maxLength="500" rows="2" required/></Field>
+            <Field label="Причина уточнения" wide><textarea name="reason" maxLength="500" rows="2"
+              placeholder="Например, экспедитор пересчитал остаток" required/></Field>
           </div>
         </fieldset>
         {error&&<p className="error" role="alert">{error}</p>}

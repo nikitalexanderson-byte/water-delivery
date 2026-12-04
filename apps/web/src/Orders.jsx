@@ -156,7 +156,7 @@ export function Status({status}) {
   return <span className={'pill order-status '+style}><i aria-hidden="true"/>{orderStates[status]||status}</span>;
 }
 
-export function Journal({day,onOpen,onRoutes}) {
+export function Journal({day,driver,onOpen,onRoutes}) {
   const {orders,shifts}=day;
   const [query,setQuery]=useState('');
   const [filter,setFilter]=useState('');
@@ -165,16 +165,39 @@ export function Journal({day,onOpen,onRoutes}) {
   const visible=orders.filter(o=>(!origin||o.origin===origin)&&(!filter||o.status===filter)&&(!search||
     [o.name,o.address,o.phone,String(o.id)].some(v=>String(v||'').toLocaleLowerCase('ru').includes(search))));
   const counts=Object.fromEntries(Object.keys(orderStates).map(s=>[s,orders.filter(o=>o.status===s).length]));
-  const active=orders.filter(o=>o.status!=='cancelled');
+  const office=orders.filter(o=>o.origin==='office'&&o.status!=='cancelled');
+  const progress=Object.fromEntries(['delivered','assigned','pending','failed'].map(status=>[status,office.filter(o=>o.status===status).length]));
+  const sales=day.sales_summary;
   const issues=orders.filter(o=>o.status==='failed'||(o.status==='pending'&&(o.reason||!o.address_verified)));
   return <>
-    <section className="order-overview" aria-label="Сводка заказа за день">
-      <div className="progress-summary"><div className="stat-label">Выполнение заказов</div><strong>{counts.delivered}<small> / {active.length}</small></strong>
-        <div className="completion-bar" role="img" aria-label={'Доставлено '+counts.delivered+' из '+active.length}>{['delivered','assigned','pending','failed'].filter(k=>counts[k]).map(k=><i key={k} className={'bar-'+k} style={{flex:counts[k]}}/>)}</div>
-        <div className="bar-key"><span>Доставлено</span><span>Назначено</span><span>В очереди</span>{counts.failed>0&&<span>Срыв</span>}</div>
+    <section className="order-overview" aria-label="Итоги за день">
+      <div className="progress-summary">
+        <h2 className="stat-label">Доставлено по заказам</h2><strong>{progress.delivered}<small> / {office.length}</small></strong>
+        <div className="completion-bar" role="img" aria-label={'Доставлено '+progress.delivered+' из '+office.length}>
+          {Object.entries(progress).filter(([,count])=>count).map(([status,count])=><i key={status} className={'bar-'+status} style={{flex:count}}/>)}
+        </div>
+        <div className="bar-key"><span>Доставлено</span><span>Назначено</span><span>В очереди</span>{progress.failed>0&&<span>Срыв</span>}</div>
       </div>
-      <div className="volume-stat"><span className="stat-label"><Icon name="water"/>Объём воды</span><strong className="measure">{active.reduce((s,o)=>s+o.water,0)} <small>бут.</small></strong><small>Бутыли по 19 л</small></div>
-      <div className="value-stat"><span className="stat-label"><Icon name="orders"/>Сумма заказов</span><strong className="measure">{money(active.reduce((s,o)=>s+Number(o.total),0))}</strong><small>Вода и новая тара</small></div>
+      {sales&&<>
+        <div className="volume-stat"><h2 className="stat-label">Всего выдано воды</h2>
+          <strong className="measure">{sales.deliveries.water+sales.on_site.water} <small>бут.</small></strong>
+          <dl className="overview-breakdown">
+            <div><dt>По заказам</dt><dd className="measure">{sales.deliveries.water} бут.</dd></div>
+            <div><dt>Продано по пути<small>Операций {sales.on_site.count}</small></dt><dd className="measure">{sales.on_site.water} бут.</dd></div>
+            <div><dt>Помпы</dt><dd className="measure">{sales.pumps.quantity} шт.{!driver&&' · '+money(sales.pumps.amount)}</dd></div>
+          </dl>
+        </div>
+        <div className="value-stat"><h2 className="stat-label">{driver?'Наличные получены':'Сумма продаж'}</h2>
+          <strong className="measure">{money(driver?sales.payments.cash:sales.payments.cash+sales.payments.bank+sales.payments.unpaid)}</strong>
+          {driver?<dl className="overview-breakdown">
+            <div><dt>Выдано по безналу</dt><dd className="measure">{sales.bank_water} бут.</dd></div>
+          </dl>:<dl className="overview-breakdown">
+            <div><dt>Наличные</dt><dd className="measure">{money(sales.payments.cash)}</dd></div>
+            <div><dt>Безнал</dt><dd className="measure">{money(sales.payments.bank)}</dd></div>
+            <div><dt>Ожидается оплата</dt><dd className="measure">{money(sales.payments.unpaid)}</dd></div>
+          </dl>}
+        </div>
+      </>}
     </section>
     <div className="journal-layout"><section className="panel journal"><header className="panel-head"><h2>Журнал заказов <span>{orders.length}</span></h2>
       <SearchField label="Поиск по заказам" placeholder="Имя, адрес или номер" value={query} onChange={e=>setQuery(e.target.value)}/>
@@ -188,7 +211,10 @@ export function Journal({day,onOpen,onRoutes}) {
     <tbody>{visible.map(o=><tr key={o.id}>
       <td><button className="order-id" onClick={()=>onOpen(o.id)} aria-label={'Открыть заказ №'+o.id}>№ {o.id}</button>{o.origin==='on_site'&&<small>Продажа на месте</small>}</td>
       <td><strong>{o.name}</strong><small>{o.address}</small></td><td className="nowrap" data-label="Окно">{minuteText(o.window_start)}–{minuteText(o.window_end)}</td>
-      <td data-label="Вода"><span className="measure">{o.water} шт.</span></td><td className="nowrap" data-label="Сумма"><span className="measure">{money(o.total)}</span></td><td><Status status={o.status}/></td>
+      <td data-label="Вода"><span className="measure">{o.water} шт.</span></td>
+      <td className="nowrap" data-label={driver&&o.payment_method==='bank'?'Оплата':'Сумма'}>
+        {driver&&o.payment_method==='bank'?'Безнал':<span className="measure">{money(o.total)}</span>}
+      </td><td><Status status={o.status}/></td>
     </tr>)}</tbody></table></div>:<Empty title={orders.length?'Заказы не найдены':'Заказов на этот день пока нет'} detail={orders.length?'Измените поиск или выберите другой статус.':null}/>}
     </section>
     <aside className="journal-rail"><section className="panel issues-box"><header className="panel-head"><h2><Icon name="warn"/>На контроле <span>{issues.length}</span></h2></header>

@@ -165,6 +165,7 @@ internal fun ShiftView(
                 }
             }
         }
+        if (day.trips.isNotEmpty()) ShiftSalesSummary(day.salesSummary)
         day.trips.flatMap { it.pumpSales }.takeIf { it.isNotEmpty() }?.let { sales -> CardBlock {
             Heading("Продажи помп")
             sales.forEach { sale ->
@@ -455,16 +456,20 @@ internal fun InventoryView(day: Day?, today: Boolean, locked: Boolean, newSale: 
             }
         }
     }
-    val delivered = day.stops.filter { it.status == "delivered" }
-    val pumps = day.trips.flatMap { it.pumpSales }
+    ShiftSalesSummary(day.salesSummary)
+}
+
+@Composable
+private fun ShiftSalesSummary(sales: DaySales) {
     CardBlock {
-        Heading("Оплата за смену")
-        PairLine("Наличные", money(delivered.filter { it.paid && !it.bank }.sumOf { it.total } +
-            pumps.filter { it.paid && !it.bank }.sumOf { it.amount }))
-        PairLine("Безналичные", money(delivered.filter { it.paid && it.bank }.sumOf { it.total } +
-            pumps.filter { it.paid && it.bank }.sumOf { it.amount }))
-        PairLine("Без оплаты", money(delivered.filter { !it.paid }.sumOf { it.total } +
-            pumps.filter { !it.paid }.sumOf { it.amount }))
+        Heading("Итоги за смену")
+        PairLine("Доставок по заказам", "${sales.deliveries.count} · ${sales.deliveries.water} бут.")
+        PairLine("Продаж по пути", "${sales.onSite.count} · ${sales.onSite.water} бут.")
+        PairLine("Всего выдано воды", "${sales.water} бут.")
+        PairLine("Помпы", "${sales.pumps} шт.")
+        HorizontalDivider()
+        PairLine("Наличные получены", money(sales.cash))
+        PairLine("Выдано по безналу", "${sales.bankWater} бут.")
     }
 }
 

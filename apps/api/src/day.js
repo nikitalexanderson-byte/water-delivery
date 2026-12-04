@@ -3,7 +3,7 @@ import {calendar} from './config.js';
 import {catalog} from './products.js';
 import {tripStock} from './stock-items.js';
 import {maxTripWater,ordersOutsideLoad} from './routing.js';
-import {groupTripSales} from './trip-sales.js';
+import {groupTripSales,summarizeSales} from './trip-sales.js';
 
 function grouped(entries,key){
   const groups=new Map();
@@ -56,8 +56,9 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
     [orders.map(o=>o.id)]):[];
   const byOrder=grouped(lines,'order_id');
   const byTrip=grouped(await tripStock(tx,trips.map(t=>t.id)),'trip_id');
-  const pumps=trips.length?grouped(await rows(tx,'SELECT * FROM pump_sales WHERE trip_id=ANY($1::int[]) ORDER BY id',
-    [trips.map(t=>t.id)]),'trip_id'):new Map();
+  const pumpSales=trips.length?await rows(tx,'SELECT * FROM pump_sales WHERE trip_id=ANY($1::int[]) ORDER BY id',
+    [trips.map(t=>t.id)]):[];
+  const pumps=grouped(pumpSales,'trip_id');
   const products=await catalog(tx,{activeOnly:user.role!=='manager',teamId:user.team_id});
   const {today,minute}=calendar(config,now);
   const team=await one(tx,'SELECT smart_routing_enabled,pump_price FROM teams WHERE id=$1',[user.team_id]);
@@ -79,7 +80,7 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
       ...(t.load_review?.status==='pending'&&!own?{load_review:{...t.load_review,
         deferred:ordersOutsideLoad(orderRows.filter(o=>o.trip_id===t.id&&o.status==='assigned'),t.load_review.items)
           .map(({id,version,water,address,window_start,window_end})=>({id,version,water,address,window_start,window_end})),
-      }}:{})})),reports,customers,products,early_orders:earlyOrders,
+      }}:{})})),reports,customers,products,early_orders:earlyOrders,sales_summary:summarizeSales(orders,pumpSales),
     order_updates:updates,smart_routing_enabled:!own&&Boolean(team?.smart_routing_enabled),pump_price:team?.pump_price??null};
 }
 

@@ -159,7 +159,7 @@ function Workspace({session,exit,theme,toggle}) {
   {day&&tab==='orders'&&administrator&&!day.products.some(p=>p.active)&&
     <p className="notice">Чтобы принять первый заказ, <button className="link-button" onClick={()=>navigate('catalog')}>добавьте бренд воды в каталог</button>.</p>}
   {!day&&!error&&<p role="status">Загружаем данные дня…</p>}
-  {day&&tab==='orders'&&<Journal day={day} onOpen={id=>setDialog({kind:'order',id})} onRoutes={()=>navigate(user.role==='driver'?'atlas':'routes')}/>}
+  {day&&tab==='orders'&&<Journal day={day} driver={driver} onOpen={id=>setDialog({kind:'order',id})} onRoutes={()=>navigate(driver?'atlas':'routes')}/>}
   {day&&config&&tab==='shift'&&user.role==='driver'&&<DriverShift key={date} day={day} date={date}
     config={config} onMap={()=>navigate('atlas')} onOpen={openOrder} open={openDriverAction}/>}
   {day&&tab==='customers'&&editable&&<Customers get={get} onRepeat={previous=>setDialog({kind:'new',previous})}/>}
