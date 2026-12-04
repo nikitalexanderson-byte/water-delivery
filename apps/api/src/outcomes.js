@@ -51,15 +51,21 @@ export async function onSiteSale(tx,user,id,input,config){
     ensure(available && available.water_left-available.reserved_water>=input.water,'Нет свободного остатка: '+product.name);
   }
   let sale;
-  if(input.new_customer){
-    const {name,phone,address,category}=input.new_customer;
-    const customer=await one(tx,'INSERT INTO customers(name,phone,address,team_id) VALUES($1,$2,$3,$4) RETURNING id',
-      [name,phone,address,user.team_id]);
+  const mall=input.mall_floor!==undefined;
+  const venue='ТЦ Тёплый Стан';
+  const walkUp=mall?{name:venue,phone:'',address:venue,category:'retail'}:input.new_customer;
+  if(walkUp){
+    const {name,phone,address,category}=walkUp;
+    const customer=mall?await one(tx,`INSERT INTO customers(name,phone,address,team_id,mall_floor) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(team_id,mall_floor) WHERE mall_floor IS NOT NULL DO UPDATE SET address=EXCLUDED.address RETURNING id`,
+      [name,phone,address,user.team_id,input.mall_floor]):
+      await one(tx,'INSERT INTO customers(name,phone,address,team_id) VALUES($1,$2,$3,$4) RETURNING id',
+        [name,phone,address,user.team_id]);
     sale=await one(tx,`INSERT INTO orders(customer_id,name,phone,address,address_verified,date,window_start,window_end,
-      water,new_shells,water_price,shell_price,category,payment_method,company,note,trip_id,status,origin,water_subtotal)
-      VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Продажа на месте',$15,'assigned','on_site',$16)
+      water,new_shells,water_price,shell_price,category,payment_method,company,note,trip_id,status,origin,water_subtotal,floor,mall_floor)
+      VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Продажа на месте',$15,'assigned','on_site',$16,$17,$18)
       RETURNING id,version`,[customer.id,name,phone,address,trip.date,trip.start_min,trip.end_min,input.water,input.new_shells,
-        input.water_price,config.shellPrice,category,input.payment_method,input.company,id,basket.water_subtotal]);
+        input.water_price,config.shellPrice,category,input.payment_method,input.company,id,basket.water_subtotal,input.mall_floor??1,input.mall_floor??null]);
   }else sale=await one(tx,`INSERT INTO orders(customer_id,name,phone,address,address_verified,date,window_start,window_end,
     water,new_shells,water_price,shell_price,category,payment_method,company,floor,lift,checkpoint,height_limit_mm,
     note,trip_id,position,eta,status,origin,source_order_id,alt_phone,entrance,unit,intercom,access_instructions,paid_entry,latitude,longitude,
@@ -71,7 +77,7 @@ export async function onSiteSale(tx,user,id,input,config){
       input.payment_method,input.company]);
   await saveLines(tx,sale.id,basket.lines);
   await deliver(tx,user,sale.id,{version:sale.version,empty:input.empty,paid:input.paid});
-  if(input.pump)await sellPump(tx,user,id,{...input.pump,address:input.new_customer?.address??point.address,
+  if(input.pump)await sellPump(tx,user,id,{...input.pump,address:mall?`${venue}, этаж ${input.mall_floor}`:walkUp?.address??point.address,
     payment_method:input.payment_method,company:input.company,paid:input.paid},sale.id);
   await audit(tx,user,'order.on_site',sale.id,{source_order_id:point?.id??null,
     ...(input.past_sale?{recorded_after_handover:true}:{}),

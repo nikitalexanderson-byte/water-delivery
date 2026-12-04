@@ -69,10 +69,18 @@ function Workspace({session,exit,theme,toggle}) {
   const activeTrip=driverToday&&day?.trips.find(t=>t.status==='active');
   const tracking=useDriverTracking(activeTrip?.id,send);
   const latestDate=useRef(date);latestDate.current=date;
-  async function reloadDriverDay(){
-    const data=await get('/day?date='+date+'&include_customers=false');
-    if(latestDate.current===date) setSnapshot({date,data,updatedAt:new Date()});
-  }
+  const dayRequest=useRef(0);
+  const appliedDayRequest=useRef(0);
+  const loadDay=useCallback(async(targetDate,signal)=>{
+    const requestId=++dayRequest.current;
+    const data=await get('/day?date='+targetDate+'&include_customers=false',signal);
+    if(!signal?.aborted&&latestDate.current===targetDate&&requestId>appliedDayRequest.current){
+      appliedDayRequest.current=requestId;
+      setSnapshot({date:targetDate,data,updatedAt:new Date()});
+      setDayError(null);
+    }
+  },[get]);
+  const reloadDriverDay=()=>loadDay(date);
   useEffect(()=>{
     const controller=new AbortController();
     get('/config',controller.signal).then(c=>{if(!controller.signal.aborted){setConfig(c);setDate(d=>d||c.today);setConfigError('');}})
@@ -87,8 +95,7 @@ function Workspace({session,exit,theme,toggle}) {
       if(pending||controller.signal.aborted)return;
       pending=true;
       try{
-        const data=await get('/day?date='+date+'&include_customers=false',controller.signal);
-        if(!controller.signal.aborted&&latestDate.current===date){setSnapshot({date,data,updatedAt:new Date()});setDayError(null);}
+        await loadDay(date,controller.signal);
       }catch(err){
         if(!controller.signal.aborted&&latestDate.current===date)setDayError({date,message:err.message});
       }finally{pending=false;}
@@ -98,7 +105,7 @@ function Workspace({session,exit,theme,toggle}) {
     const visible=()=>{if(document.visibilityState==='visible')load();};
     document.addEventListener('visibilitychange',visible);
     return ()=>{controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',visible);};
-  },[date,version,get]);
+  },[date,version,loadDay]);
   function saved(targetDate,note){setDialog(null);setMessage(note);setDate(targetDate);refresh();}
   function navigate(id,example=false){
     if(tab===id&&demo===example)return;
@@ -147,7 +154,8 @@ function Workspace({session,exit,theme,toggle}) {
   </div></header>
   {error&&<p className="error" role="alert">{error}{day?' Показаны последние полученные данные.':''}</p>}
   {message&&<p className="success" role="status">{message}</p>}
-  {day&&user.role==='driver'&&<DriverOrderUpdates key={date} day={day} send={send} reload={reloadDriverDay} onOpen={openOrder}/>}
+  {day&&user.role==='driver'&&<DriverOrderUpdates key={user.id+':'+date} day={day} userId={user.id} date={date}
+    today={driverToday} send={send} reload={reloadDriverDay} onOpen={openOrder}/>}
   {day&&tab==='orders'&&administrator&&!day.products.some(p=>p.active)&&
     <p className="notice">Чтобы принять первый заказ, <button className="link-button" onClick={()=>navigate('catalog')}>добавьте бренд воды в каталог</button>.</p>}
   {!day&&!error&&<p role="status">Загружаем данные дня…</p>}

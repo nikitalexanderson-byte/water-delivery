@@ -46,15 +46,25 @@ internal data class Trip(
     val id: Int, val number: Int, val status: String, val plannedWater: Int,
     val waterLeft: Int, val collected: Int, val startedAt: Int?, val stock: List<StockItem>, val base: MapBase? = null,
     val approvedLoad: Map<Int, Int> = emptyMap(), val loadReviewStatus: String? = null, val reviewedWater: Int? = null,
-    val pumpSales: List<PumpSale> = emptyList(),
+    val pumpSales: List<PumpSale> = emptyList(), val saleGroups: List<SaleGroup> = emptyList(),
 )
 
-internal data class PumpSale(val address: String, val quantity: Int, val amount: Long, val paid: Boolean)
+internal data class PumpSale(val address: String, val quantity: Int, val amount: Long, val paid: Boolean,
+    val bank: Boolean)
+internal data class SaleGroup(val name: String, val address: String, val floor: Int?, val water: Int, val amount: Long,
+    val relatedIds: List<Int>, val deliveryIds: List<Int>) {
+    companion object {
+        fun parse(row: JSONObject) = SaleGroup(row.text("name"), row.text("address"),
+            row.optInt("mall_floor").takeIf { !row.isNull("mall_floor") }, row.getInt("water"), row.getLong("amount"),
+            row.optJSONArray("related_ids")?.let { values -> List(values.length()) { values.getInt(it) } }.orEmpty(),
+            row.optJSONArray("delivery_ids")?.let { values -> List(values.length()) { values.getInt(it) } }.orEmpty())
+    }
+}
 
 internal data class Shift(
     val id: Int, val driver: String, val vehicle: String, val capacity: Int,
     val start: Int, val end: Int, val loader: Boolean, val status: String, val published: Boolean,
-    val bottleLimit: Int? = null, val defaultLoad: Int? = null,
+    val bottleLimit: Int? = null, val defaultLoad: Int? = null, val mallSales: List<SaleGroup> = emptyList(),
 )
 
 internal data class Counts(val water: Int, val empty: Int, val cash: Long, val bank: Long) {
@@ -72,6 +82,8 @@ internal data class OrderUpdate(val orderId: Int, val version: Int, val kind: St
     val title: String get() = when (kind) {
         "assigned" -> "Оператор добавил в рейс заказ №$orderId"
         "removed" -> "Оператор перенёс заказ №$orderId в другой рейс"
+        "cancelled" -> "Оператор отменил заказ №$orderId"
+        "rescheduled" -> "Оператор перенёс на другую дату заказ №$orderId"
         else -> "Оператор изменил заказ №$orderId"
     }
 }
@@ -89,7 +101,8 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
                     it.getInt("capacity_kg"), it.getInt("start_min"), it.getInt("end_min"),
                     it.getBoolean("has_loader"), it.text("status"), it.getBoolean("published"),
                     it.optInt("load_limit_bottles").takeIf { limit -> limit > 0 },
-                    it.optInt("start_load_default").takeIf { limit -> limit > 0 })
+                    it.optInt("start_load_default").takeIf { limit -> limit > 0 },
+                    it.optJSONArray("mall_sales")?.mapObjects(SaleGroup::parse).orEmpty())
             }
             val trips = data.getJSONArray("trips").mapObjects {
                 Trip(it.getInt("id"), it.getInt("number"), it.text("status"), it.getInt("planned_water"),
@@ -104,8 +117,10 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
                     loadReviewStatus = it.optJSONObject("load_review")?.text("status"),
                     reviewedWater = it.optJSONObject("load_review")?.optInt("water"),
                     pumpSales = it.optJSONArray("pump_sales")?.mapObjects { row ->
-                        PumpSale(row.text("address"), row.getInt("quantity"), row.getLong("amount"), row.getBoolean("paid"))
+                        PumpSale(row.text("address"), row.getInt("quantity"), row.getLong("amount"), row.getBoolean("paid"),
+                            row.text("payment_method") == "bank")
                     }.orEmpty(),
+                    saleGroups = it.optJSONArray("sale_groups")?.mapObjects(SaleGroup::parse).orEmpty(),
                 )
             }.sortedBy { it.number }
             val stops = data.getJSONArray("orders").mapObjects {

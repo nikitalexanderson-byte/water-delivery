@@ -11,7 +11,7 @@ export async function findCustomers(tx,{q='',after},teamId){
   const term=q.trim().toLowerCase().replaceAll('ё','е');
   const digits=/^[\d\s()+-]+$/.test(q.trim())?q.replace(/\D/g,'').replace(/^[78](?=\d{10}$)/,''):'';
   const matches=await rows(tx,`SELECT c.id,c.name,c.address,c.phone FROM customers c
-    WHERE c.team_id=$7 AND ($1::int IS NULL OR c.id<$1) AND
+    WHERE c.team_id=$7 AND c.mall_floor IS NULL AND ($1::int IS NULL OR c.id<$1) AND
       ($2='' OR strpos(translate(lower(c.name || ' ' || c.address),$3,$4),$2)>0
        OR ($5<>'' AND strpos(regexp_replace(c.phone,'[^0-9]','','g'),$5)>0)
        OR EXISTS (

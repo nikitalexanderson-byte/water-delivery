@@ -17,5 +17,18 @@
 }
 .driver-updates ul { display:grid; gap:10px; list-style:none; margin:0; padding:0; }
 .driver-updates li { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; justify-content:space-between; }
+.driver-updates > button { margin-top:10px; }
+.driver-notification-settings { margin:0 0 12px; }
+.driver-notification-settings .check { margin-top:8px; }
+.driver-order-popup { position:fixed; z-index:12; right:20px; bottom:22px; max-width:min(420px,calc(100vw - 32px));
+  display:flex; align-items:center; gap:12px; padding:10px 12px; border:1px solid var(--line); border-radius:12px;
+  background:var(--surface); color:var(--ink); box-shadow:0 12px 30px #15293835; }
+@media (max-width:760px) {
+  .driver-order-popup { right:16px; bottom:calc(76px + env(safe-area-inset-bottom)); }
+}
 .driver-contact { margin:12px 0; }
 .driver-contact a { display:inline-flex; align-items:center; min-height:44px; color:var(--blue); }
+.trip-sales { margin-top:14px; }
+.trip-sales .sale-entries { list-style:none; margin:4px 0 0; padding:0; color:var(--sub); }
+.trip-sales .sale-entries li { padding:4px 0; border-top:0; }
+.trip-sales .sale-entries .link-button { text-align:left; white-space:normal; }

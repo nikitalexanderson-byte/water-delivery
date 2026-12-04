@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {Empty, Icon, money} from './ui';
+import {Empty, Icon} from './ui';
 import {minuteText, shiftStates, tripStates} from './api';
+import {CustomerSaleTotal,MallWaterSales,TripSales} from './TripSales';
 
 function PendingOrder({order,shifts,onAssign,onOpen,canPlan,working,suggestion,reason,retryToday}) {
   const [shiftId,setShiftId]=useState('');
@@ -127,11 +128,11 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
       <span className="crew-info"><strong>{s.driver_name}</strong><small>{s.vehicle_name} · <span className="measure">{s.capacity_kg} кг</span></small><small>{minuteText(s.start_min)}–{minuteText(s.end_min)} · {shiftStates[s.status]}</small></span>
       {s.id===shift?.id&&<Icon name="check" size={15}/>}
     </button>)}{!shifts.length&&<Empty title="Смен на эту дату пока нет"/>}</div></section>
+    <MallWaterSales shift={shift}/>
     <div className="dispatch-grid"><section className="panel route-pane"><div className="route-pane-head"><div><Icon name="routes"/><h2>{shift?'Маршрут · '+shift.driver_name:'Маршрут смены'}</h2></div><small>Рейсов · {shiftTrips.length}{shift?.has_loader?' · с грузчиком':''}</small></div>
       {shiftTrips.length?<div className="trip-list">{shiftTrips.map(t=>{
         const visits=orders.filter(o=>o.trip_id===t.id&&o.status!=='cancelled');
         const stops=visits.filter(o=>o.origin!=='on_site').sort((a,b)=>a.position-b.position);
-        const extraSales=visits.filter(o=>o.origin==='on_site');
         return <article className="trip" key={t.id}><div className="trip-head"><div><h3>Рейс {t.number}</h3><small>{stops.length} точек · <span className="measure">{t.planned_water} бут.</span> по плану{t.status==='active'&&<> · на борту <span className="measure">{t.water_left} бут.</span></>}</small></div><span className={'pill '+(t.status==='returned'?'good':'assigned')}>{tripStates[t.status]}</span></div>
         {t.stock_items?.length>0&&<details><summary>Загрузка по брендам</summary><dl className="detail-list">{t.stock_items.map(item=><React.Fragment key={item.product_id}><dt>{item.name}</dt><dd>План <span className="measure">{item.planned_water} бут.</span>{t.status!=='planned'&&<> · остаток <span className="measure">{item.water_left} бут.</span></>}{t.status==='active'&&<> · свободно <span className="measure">{Math.max(0,item.water_left-item.reserved_water)} бут.</span></>}</dd></React.Fragment>)}</dl></details>}
         {canPlan&&t.status==='active'&&t.stock_revision!=null&&<div className="actions">
@@ -141,16 +142,12 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
         {stops.map((o,i)=><li key={o.id}><span className="stop-time">{minuteText(o.eta)}</span><span className="point-marker">{i+1}</span><div><button className="link-button" onClick={()=>onOpen(o.id)} aria-label={(i+1)+'. '+o.address}>{o.address}</button>
           <small>{o.name} · <span className="measure">{o.water} бут.</span>{o.status==='delivered'?' · доставлено':o.status==='failed'?' · срыв доставки':''}</small>
           <small>Окно {minuteText(o.window_start)}–{minuteText(o.window_end)}</small>
+          <CustomerSaleTotal trip={t} orderId={o.id}/>
           {onEdit&&o.status==='assigned'&&['planned','active'].includes(t.status)&&<button className="link-button"
             aria-label={'Редактировать заказ №'+o.id} onClick={()=>onEdit(o)}>Редактировать заказ</button>}
-          {extraSales.filter(s=>s.source_order_id===o.id).map(s=><div key={s.id}><button className="link-button" onClick={()=>onOpen(s.id)}>Продажа на месте №{s.id} · <span className="measure">{s.water} бут.</span></button></div>)}
         </div></li>)}
         <li className="base-stop"><span className="stop-time">{minuteText(t.actual_return)}</span><span className="point-marker"><Icon name="pin" size={15}/></span><div><strong>Возврат на базу</strong><small>{base}</small></div></li></ol>
-        {extraSales.some(s=>s.source_order_id==null)&&<section aria-label="Продажи вне плановых остановок"><h4>Продажи вне плановых остановок</h4>
-          {extraSales.filter(s=>s.source_order_id==null).map(s=><div key={s.id}><button className="link-button" onClick={()=>onOpen(s.id)}>№ {s.id} · {s.name} · <span className="measure">{s.water} бут.</span></button></div>)}</section>}
-        {t.pump_sales?.length>0&&<section aria-label="Продажи помп"><h4>Продажи помп</h4>
-          {t.pump_sales.map(sale=><p key={sale.id}>{sale.address} · {sale.quantity} шт. · {money(sale.amount)} ·
-            {sale.paid?' Оплата подтверждена':' Пока не оплачено'}</p>)}</section>}
+        <TripSales trip={t} orders={visits} onOpen={onOpen}/>
         </article>;
       })}<p className="model-note"><Icon name="time" size={14}/>Время прибытия включает дорогу, окно и обслуживание точки.</p></div>:<Empty title="Рейсы ещё не сформированы" detail="После распределения здесь появятся остановки и время прибытия."/>}
     </section>

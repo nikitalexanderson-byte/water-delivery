@@ -5,6 +5,7 @@ import {Basket,initialBasket} from './Basket';
 import {CustomerPicker} from './CustomerPicker';
 import {AddressMap} from './AddressMap';
 import {StopNavigation} from './StopNavigation';
+import {CustomerSaleTotal} from './TripSales';
 
 function fieldChange(update, key, checkbox = false) {
   return e => update(key, checkbox ? e.target.checked : e.target.value);
@@ -159,8 +160,10 @@ export function Journal({day,onOpen,onRoutes}) {
   const {orders,shifts}=day;
   const [query,setQuery]=useState('');
   const [filter,setFilter]=useState('');
+  const [origin,setOrigin]=useState('');
   const search=query.trim().toLocaleLowerCase('ru');
-  const visible=orders.filter(o=>(!filter||o.status===filter)&&(!search||[o.name,o.address,o.phone,String(o.id)].some(v=>String(v||'').toLocaleLowerCase('ru').includes(search))));
+  const visible=orders.filter(o=>(!origin||o.origin===origin)&&(!filter||o.status===filter)&&(!search||
+    [o.name,o.address,o.phone,String(o.id)].some(v=>String(v||'').toLocaleLowerCase('ru').includes(search))));
   const counts=Object.fromEntries(Object.keys(orderStates).map(s=>[s,orders.filter(o=>o.status===s).length]));
   const active=orders.filter(o=>o.status!=='cancelled');
   const issues=orders.filter(o=>o.status==='failed'||(o.status==='pending'&&(o.reason||!o.address_verified)));
@@ -177,10 +180,13 @@ export function Journal({day,onOpen,onRoutes}) {
       <SearchField label="Поиск по заказам" placeholder="Имя, адрес или номер" value={query} onChange={e=>setQuery(e.target.value)}/>
     </header><div className="filter-bar" role="group" aria-label="Статус заказа">
       {[['','Все'],['pending','В очереди'],['assigned','Назначены'],['delivered','Доставлены'],...['failed','cancelled'].filter(k=>counts[k]>0||filter===k).map(k=>[k,orderStates[k]])].map(([k,label])=><button key={k} aria-pressed={filter===k} onClick={()=>setFilter(k)}>{label}<span>{k?counts[k]:orders.length}</span></button>)}
+    </div><div className="filter-bar" role="group" aria-label="Источник записи">
+      {[['','Все записи'],['office','Заказы оператора'],['on_site','Продажи экспедитора']].map(([key,title])=>
+        <button key={key} aria-pressed={origin===key} onClick={()=>setOrigin(key)}>{title}</button>)}
     </div>
     {visible.length ? <div className="table-scroll"><table className="journal-table"><caption className="sr-only">Заказы за выбранный день</caption><thead><tr>{['Заказ','Клиент и адрес','Окно','Вода','Сумма','Статус'].map(s=><th key={s} scope="col">{s}</th>)}</tr></thead>
     <tbody>{visible.map(o=><tr key={o.id}>
-      <td><button className="order-id" onClick={()=>onOpen(o.id)} aria-label={'Открыть заказ №'+o.id}>№ {o.id}</button>{o.origin==='on_site'&&<small>На месте</small>}</td>
+      <td><button className="order-id" onClick={()=>onOpen(o.id)} aria-label={'Открыть заказ №'+o.id}>№ {o.id}</button>{o.origin==='on_site'&&<small>Продажа на месте</small>}</td>
       <td><strong>{o.name}</strong><small>{o.address}</small></td><td className="nowrap" data-label="Окно">{minuteText(o.window_start)}–{minuteText(o.window_end)}</td>
       <td data-label="Вода"><span className="measure">{o.water} шт.</span></td><td className="nowrap" data-label="Сумма"><span className="measure">{money(o.total)}</span></td><td><Status status={o.status}/></td>
     </tr>)}</tbody></table></div>:<Empty title={orders.length?'Заказы не найдены':'Заказов на этот день пока нет'} detail={orders.length?'Измените поиск или выберите другой статус.':null}/>}
@@ -250,6 +256,7 @@ export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, sen
     catch(err){setError(err.message);}finally{setBusy(false);}
   }
   return <Dialog title={'Заказ №'+o.id} close={()=>{if(!busy) close();}}><div className="detail-body"><p className="row" style={{marginBlock:'12px'}}><Status status={o.status}/></p>
+    <CustomerSaleTotal trip={trip} orderId={o.id}/>
     <dl className="detail-list">{rows.filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=><React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>
     {!editable&&o.status==='assigned'&&<div className="actions driver-contact">
       <StopNavigation address={o.address} lat={o.latitude} lon={o.longitude}/>

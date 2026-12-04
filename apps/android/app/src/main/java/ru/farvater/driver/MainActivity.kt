@@ -32,6 +32,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -182,12 +184,19 @@ private fun DriverWorkspace(model: DriverModel) {
     val locked = model.busy || model.offline || model.pending != null
     val stop = day?.stops?.find { it.id == detail }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val orderSnackbar = remember { SnackbarHostState() }
+    LaunchedEffect(model, orderSnackbar) {
+        snapshotFlow { model.orderPopup }.filterNotNull().collectLatest { text ->
+            model.consumeOrderPopup()
+            orderSnackbar.showSnackbar(text)
+        }
+    }
     AutomaticTripTracking(model.trackingAccount, model.activeTrackingTrip)
     LaunchedEffect(lifecycle, form, model.date) {
         if (form.isEmpty())
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
-                    delay(60_000)
+                    delay(20_000)
                     if (!model.busy && model.pending == null) model.refresh()
                 }
             }
@@ -220,6 +229,7 @@ private fun DriverWorkspace(model: DriverModel) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(orderSnackbar) },
         topBar = {
             if (stop != null)
                 Row(
@@ -339,7 +349,7 @@ private fun DriverWorkspace(model: DriverModel) {
                         Feedback("Нет связи. Показана последняя загруженная смена.", true)
                     if (model.message.isNotBlank() && (!model.offline || !model.failed))
                         Feedback(model.message, model.failed)
-                    day?.orderUpdates?.forEach { update ->
+                    day?.orderUpdates?.distinctBy { it.orderId }?.forEach { update ->
                         CardBlock {
                             Heading(update.title)
                             if (day.stops.any { it.id == update.orderId })

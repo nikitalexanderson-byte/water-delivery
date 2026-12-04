@@ -144,6 +144,12 @@ internal fun ShiftView(
         if (depot.lat != null && depot.lon != null) CardBlock { NavigateTo(depot.label, depot.lat, depot.lon) }
     }
     if (shift != null) {
+        if (shift.mallSales.isNotEmpty()) CardBlock {
+            Heading("ТЦ Тёплый Стан · вода по этажам")
+            shift.mallSales.forEach { sale ->
+                PairLine("Этаж ${sale.floor}", "${sale.water} бут. · ${money(sale.amount)}")
+            }
+        }
         when (trip?.loadReviewStatus) {
             "pending" -> CardBlock { Muted("Изменение загрузки ждёт согласования оператора.") }
             "approved" -> CardBlock { Muted("Оператор согласовал загрузку ${trip.reviewedWater} бут.") }
@@ -299,6 +305,10 @@ internal fun PointView(
         "${stop.name} · ${clock(stop.start)}–${clock(stop.end)}",
         style = MaterialTheme.typography.titleMedium,
     )
+    trip.saleGroups.firstOrNull { stop.id in it.relatedIds }?.let { sale -> CardBlock {
+        PairLine(if (stop.id in sale.deliveryIds) "С учётом допродажи" else "Уже выдано этому клиенту",
+            "${sale.water} бут. · ${money(sale.amount)}")
+    } }
     CardBlock {
         if (stop.status == "assigned") {
             if (stop.arrived) PairLine("Прибытие", "Отмечено")
@@ -432,20 +442,26 @@ internal fun InventoryView(day: Day?, locked: Boolean, newSale: (Int) -> Unit) {
             rows.forEach { PairLine(it.name, "${if(planned)it.planned else it.left} бут.") }
             if (!planned) PairLine("Собрано пустой тары", "${trip.collected} шт.")
             if (trip.status == "active") NewSaleAction(day, trip, locked) { newSale(trip.id) }
-            val sales = day.stops.filter { it.tripId == trip.id && it.onSite }
-            if (sales.isNotEmpty()) {
+            if (trip.saleGroups.isNotEmpty()) {
                 HorizontalDivider()
-                Text("Заказы на месте", fontWeight = FontWeight.SemiBold)
-                sales.forEach { PairLine(it.name, "${it.water} бут. · ${money(it.total)}") }
+                Text("Продажи на месте", fontWeight = FontWeight.SemiBold)
+                trip.saleGroups.forEach { sale ->
+                    val location = sale.floor?.let { "этаж $it" } ?: sale.address
+                    PairLine("${sale.name} · $location", "${sale.water} бут. · ${money(sale.amount)}")
+                }
             }
         }
     }
     val delivered = day.stops.filter { it.status == "delivered" }
+    val pumps = day.trips.flatMap { it.pumpSales }
     CardBlock {
         Heading("Оплата за смену")
-        PairLine("Наличные", money(delivered.filter { it.paid && !it.bank }.sumOf { it.total }))
-        PairLine("Безналичные", money(delivered.filter { it.paid && it.bank }.sumOf { it.total }))
-        PairLine("Без оплаты", money(delivered.filter { !it.paid }.sumOf { it.total }))
+        PairLine("Наличные", money(delivered.filter { it.paid && !it.bank }.sumOf { it.total } +
+            pumps.filter { it.paid && !it.bank }.sumOf { it.amount }))
+        PairLine("Безналичные", money(delivered.filter { it.paid && it.bank }.sumOf { it.total } +
+            pumps.filter { it.paid && it.bank }.sumOf { it.amount }))
+        PairLine("Без оплаты", money(delivered.filter { !it.paid }.sumOf { it.total } +
+            pumps.filter { !it.paid }.sumOf { it.amount }))
     }
 }
 
@@ -586,6 +602,15 @@ internal fun AccountView(model: DriverModel, password: () -> Unit) {
             Switch(checked = model.soundsEnabled, onCheckedChange = null)
         }
         TextButton(onClick = model::previewSound, enabled = model.soundsEnabled) { Text("Прослушать сигнал") }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(value = model.orderPopups, role = Role.Switch, onValueChange = model::chooseOrderPopups),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Всплывающие уведомления о заказах", Modifier.weight(1f))
+            Switch(checked = model.orderPopups, onCheckedChange = null)
+        }
     }
     BackgroundLocationSetting(model.trackingAccount, model.activeTrackingTrip)
     CardBlock {

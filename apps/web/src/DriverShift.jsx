@@ -1,7 +1,8 @@
-import React, {useRef,useState} from 'react';
+import React, {useEffect,useMemo,useRef,useState} from 'react';
 import {money,Dialog,Empty,Field} from './ui';
 import {minuteText,shiftStates,toMinutes,tripStates} from './api';
 import {Status} from './Orders';
+import {customerSaleTotal,CustomerSaleTotal,MallWaterSales,TripSales} from './TripSales';
 
 const operations = {
   confirm:'Подтвердить выход', start:'Начать рейс', arrive:'Прибыл',
@@ -124,6 +125,7 @@ function SaleForm({trip,stop,products,shellPrice,pumpPrice,busy,error,close,subm
   const freeOptions=saleOptions(trip,products);
   const stockRevision=useRef(trip.stock_revision);
   const [past,setPast]=useState(false);
+  const [mall,setMall]=useState(false);
   const options=past?products:freeOptions;
   const [brand,setBrand]=useState(options[0]?.id);
   const [payment,setPayment]=useState(stop?.payment_method??'cash');
@@ -136,6 +138,10 @@ function SaleForm({trip,stop,products,shellPrice,pumpPrice,busy,error,close,subm
   const [pumpRubles,setPumpRubles]=useState(pumpPrice==null?'':String(pumpPrice/100));
   const total=Number(water)*Math.round(Number(price)*100)+Number(shells)*shellPrice+
     (pump?Number(pumpUnits)*Math.round(Number(pumpRubles)*100):0);
+  const previousTotal=stop&&customerSaleTotal(trip,stop.id);
+  const includeOrder=stop&&!previousTotal?.delivery_ids.includes(stop.id);
+  const customerWater=stop&&(previousTotal?.water??0)+(includeOrder?stop.water:0)+Number(water);
+  const customerAmount=stop&&(previousTotal?.amount??0)+(includeOrder?Number(stop.total):0)+total;
   function chooseProduct(next) {
     setBrand(next?.id);
     setPrice(next?String(next.water_price/100):'');
@@ -145,7 +151,7 @@ function SaleForm({trip,stop,products,shellPrice,pumpPrice,busy,error,close,subm
     const form=new FormData(event.currentTarget);
     const value=key=>String(form.get(key)??'').trim();
     const count=key=>Number(value(key));
-    const customer=stop?{customer_order_id:stop.id}:{new_customer:{name:value('name'),phone:value('phone'),
+    const customer=stop?{customer_order_id:stop.id}:mall?{mall_floor:count('mall_floor')}:{new_customer:{name:value('name'),phone:value('phone'),
       address:value('address'),category:value('category')}};
     submit('sale',trip,{...customer,product_id:product.id,water:count('water'),new_shells:count('shells'),
       empty:count('empty'),water_price:Math.round(count('price')*100),payment_method:payment,
@@ -157,10 +163,14 @@ function SaleForm({trip,stop,products,shellPrice,pumpPrice,busy,error,close,subm
     <form onSubmit={save}>
       <div className="form-body"><fieldset className="form-grid" disabled={busy}>
         {stop?<p className="wide sub">{stop.name} · {stop.address}</p>:<>
+          <label className="check wide"><input type="checkbox" checked={mall} onChange={event=>setMall(event.target.checked)}/>
+            ТЦ Тёплый Стан, учёт по этажам</label>
+          {mall?<Field label="Этаж ТЦ" wide><input type="number" step="1" min="-5" max="150" name="mall_floor" inputMode="numeric" required/></Field>:<>
           <Field label="Имя клиента"><input name="name" required maxLength={300}/></Field>
           <Field label="Телефон"><input name="phone" type="tel" required minLength={6} maxLength={24}/></Field>
           <Field label="Адрес выдачи" wide><input name="address" required maxLength={300}/></Field>
           <Field label="Категория"><select name="category"><option value="retail">Розница</option><option value="wholesale">Опт</option></select></Field>
+          </>}
         </>}
         {stockRevision.current!=null&&<label className="check wide"><input type="checkbox" checked={past} onChange={event=>{
           const checked=event.target.checked;
@@ -196,6 +206,7 @@ function SaleForm({trip,stop,products,shellPrice,pumpPrice,busy,error,close,subm
           <option value="" disabled>Выберите результат</option><option value="yes">Оплата подтверждена</option><option value="no">Пока не оплачено</option>
         </select></Field>
       </fieldset>{!options.length&&<p className="sub">На борту нет свободной воды для продажи.</p>}
+      {stop&&<p className="notice">После продажи этому клиенту всего <b>{customerWater} бут. · {money(customerAmount)}</b>.</p>}
       {error&&<p className="error" role="alert">{error}</p>}</div>
       <footer className="dialog-footer"><strong aria-live="polite">Итого {money(total)}</strong>
         <button type="button" onClick={close} disabled={busy}>Закрыть</button>
@@ -249,28 +260,80 @@ function Settlement({report}) {
   </section>;
 }
 
-export function DriverOrderUpdates({day,send,reload,onOpen}) {
+function orderUpdateTitle(update) {
+  const action={assigned:'добавил в рейс заказ',removed:'перенёс в другой рейс заказ',
+    cancelled:'отменил заказ',rescheduled:'перенёс на другую дату заказ'}[update.kind]??'изменил заказ';
+  return `Оператор ${action} №${update.order_id}`;
+}
+
+export function DriverOrderUpdates({day,userId,date,today,send,reload,onOpen}) {
   const [reading,setReading]=useState(null);
   const [error,setError]=useState('');
-  if(!day.order_updates?.length)return null;
+  const [readVersions,setReadVersions]=useState({});
+  const [popup,setPopup]=useState(null);
+  const [expanded,setExpanded]=useState(false);
+  const preference='wayslate:driver-notifications:'+userId;
+  const delivered=preference+':'+date;
+  const [enabled,setEnabled]=useState(()=>localStorage.getItem(preference)!=='off');
+  const updates=useMemo(()=>{
+    const distinct=new Map();
+    for(const update of day.order_updates??[]){
+      if(update.version<=(readVersions[update.order_id]??0))continue;
+      if(update.version>(distinct.get(update.order_id)?.version??0))distinct.set(update.order_id,update);
+    }
+    return [...distinct.values()];
+  },[day.order_updates,readVersions]);
+  useEffect(()=>{
+    if(!today)return;
+    let seen={};
+    try {seen=JSON.parse(localStorage.getItem(delivered)??'{}')??{};} catch { /* Start with an empty history. */ }
+    const fresh=updates.filter(update=>update.version>(seen[update.order_id]??0));
+    if(!fresh.length)return;
+    for(const update of fresh)seen[update.order_id]=update.version;
+    localStorage.setItem(delivered,JSON.stringify(seen));
+    if(enabled)setPopup({text:fresh.length===1?orderUpdateTitle(fresh[0]):`Новые изменения заказов · ${fresh.length}`,
+      ids:fresh.map(update=>update.order_id)});
+  },[today,delivered,updates,enabled]);
+  useEffect(()=>{
+    if(!popup)return;
+    const timer=setTimeout(()=>setPopup(null),5000);
+    return ()=>clearTimeout(timer);
+  },[popup]);
   async function markRead(update){
     setReading(update.order_id);setError('');
     try{
       await send('/orders/'+update.order_id+'/read-update',{version:update.version});
+      setReadVersions(read=>({...read,[update.order_id]:update.version}));
+      setPopup(previous=>previous?.ids.includes(update.order_id)?null:previous);
       await reload();
     }catch(err){setError(err.message);}finally{setReading(null);}
   }
-  return <section className="notice driver-updates" aria-label="Изменения заказов">
-    <ul>{day.order_updates.map(update=><li key={update.order_id}>
-      <strong role="status">{update.kind==='assigned'?`Оператор добавил в рейс заказ №${update.order_id}`:
-        update.kind==='removed'?`Оператор перенёс заказ №${update.order_id} в другой рейс`:`Оператор изменил заказ №${update.order_id}`}</strong>
+  return <>
+    <details className="driver-notification-settings"><summary>Уведомления</summary>
+      <label className="check"><input type="checkbox" checked={enabled} onChange={event=>{
+        const checked=event.target.checked;
+        localStorage.setItem(preference,checked?'on':'off');
+        setEnabled(checked);
+        if(!checked)setPopup(null);
+      }}/>Показывать всплывающие уведомления</label>
+    </details>
+    {popup&&<div className="driver-order-popup" role="status">
+      <strong>{popup.text}</strong><button type="button" className="icon-button" aria-label="Закрыть уведомление"
+        onClick={()=>setPopup(null)}>×</button>
+    </div>}
+    {updates.length>0&&<section className="notice driver-updates" aria-label="Изменения заказов">
+    <ul>{(expanded?updates:updates.slice(0,3)).map(update=><li key={update.order_id}>
+      <strong>{orderUpdateTitle(update)}</strong>
       <div className="actions">
         {day.orders.some(order=>order.id===update.order_id)&&<button onClick={()=>onOpen(update.order_id)}>Открыть заказ</button>}
         <button disabled={reading!==null} onClick={()=>markRead(update)}>{reading===update.order_id?'Сохраняем…':'Отметить прочитанным'}</button>
       </div>
     </li>)}</ul>
+    {updates.length>3&&<button type="button" onClick={()=>setExpanded(value=>!value)}>
+      {expanded?'Свернуть уведомления':`Показать все уведомления (${updates.length})`}
+    </button>}
     {error&&<p role="alert" className="error">{error}</p>}
-  </section>;
+  </section>}</>;
 }
 
 export function DriverOperations({action,day,config,send,reload,onClose,onSaved}) {
@@ -368,30 +431,23 @@ export function DriverShift({day,date,config,onOpen,onMap,open}) {
       {!trips.length&&shift.status==='confirmed'&&<p className="sub">После назначения куратором рейс появится здесь.</p>}
     </section>
 
+    <MallWaterSales shift={shift}/>
     {trips.map(trip=>{
       const visits=day.orders.filter(o=>o.trip_id===trip.id&&o.status!=='cancelled');
       const stops=visits.filter(o=>o.origin!=='on_site').sort((a,b)=>a.position-b.position);
-      const sales=visits.filter(o=>o.origin==='on_site');
       return <section className="panel driver-panel" key={trip.id}><header className="trip-head"><div><h2>Рейс {trip.number}</h2>
         <small>{stops.length} точек · {trip.planned_water} бут. по плану{trip.status!=='planned'&&' · '+trip.water_left+' полных · '+trip.empty_collected+' пустых'}</small></div>
         <span className="pill assigned">{tripStates[trip.status]}</span></header>
         <ol className="driver-stops">{stops.map(order=><li key={order.id}><div className="driver-stop-head">
           <div><button className="link-button" onClick={()=>onOpen(order.id)}>Заказ №{order.id} · {order.address}</button>
-          <p className="sub">{minuteText(order.window_start)}–{minuteText(order.window_end)} · {order.water} бут. · {money(order.total)} · {order.payment_method==='cash'?'наличные':'безнал'}</p></div>
+          <p className="sub">{minuteText(order.window_start)}–{minuteText(order.window_end)} · {order.water} бут. · {money(order.total)} · {order.payment_method==='cash'?'наличные':'безнал'}</p>
+          <CustomerSaleTotal trip={trip} orderId={order.id}/></div>
           <Status status={order.status}/></div>
           {next?.id===order.id&&<p className="sub">Следующая точка · {minuteText(order.eta)}</p>}
           {order.arrived_at&&<p className="sub">Прибытие отмечено</p>}
           <DriverStopActions order={order} trip={trip} products={day.products} today={today} open={open}/>
         </li>)}</ol>
-        {sales.length>0&&<section aria-label="Продажи на месте"><h3>Продажи на месте</h3>
-          <ul className="driver-stops">{sales.map(sale=><li key={sale.id}>
-            <button className="link-button" onClick={()=>onOpen(sale.id)}>Продажа №{sale.id} · {sale.name}</button>
-            <p className="sub">{sale.water} бут. · {money(sale.total)} · {sale.paid?'Оплата подтверждена':'Пока не оплачено'}</p>
-          </li>)}</ul></section>}
-        {trip.pump_sales?.length>0&&<section aria-label="Продажи помп"><h3>Продажи помп</h3>
-          <ul className="driver-stops">{trip.pump_sales.map(sale=><li key={sale.id}>
-            {sale.address} · {sale.quantity} шт. · {money(sale.amount)} · {sale.paid?'Оплата подтверждена':'Пока не оплачено'}
-          </li>)}</ul></section>}
+        <TripSales trip={trip} orders={visits} onOpen={onOpen}/>
         {today&&shift.status==='active'&&trip.status==='returned'&&<div className="actions">
           <button onClick={()=>open('pump-sale',trip)}>Продажа помпы</button>
         </div>}

@@ -3,6 +3,7 @@ import {calendar} from './config.js';
 import {catalog} from './products.js';
 import {tripStock} from './stock-items.js';
 import {maxTripWater,ordersOutsideLoad} from './routing.js';
+import {groupTripSales} from './trip-sales.js';
 
 function grouped(entries,key){
   const groups=new Map();
@@ -68,8 +69,12 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
   const updates=own&&published?await rows(tx,`SELECT order_id,version,updated_at,kind FROM driver_order_updates
     WHERE driver_id=$1 AND team_id=$2 AND date=$3 ORDER BY updated_at DESC,order_id`,[own,user.team_id,date]):[];
   const orderRows=orders.map(o=>({...o,items:byOrder.get(o.id)??[]}));
-  return {shifts:shifts.map(s=>({...s,published,start_load_default:s.load_limit_bottles??(maxTripWater(s)===130?130:null)})),orders:orderRows,
+  const tripOrders=grouped(orderRows,'trip_id');
+  const mallOrders=grouped(orderRows.filter(o=>o.mall_floor!=null),'shift_id');
+  return {shifts:shifts.map(s=>({...s,published,start_load_default:s.load_limit_bottles??(maxTripWater(s)===130?130:null),
+    mall_sales:groupTripSales(mallOrders.get(s.id)??[],[]).sort((a,b)=>a.mall_floor-b.mall_floor)})),orders:orderRows,
     trips:trips.map(t=>({...t,stock_items:byTrip.get(t.id)??[],pump_sales:pumps.get(t.id)??[],
+      sale_groups:groupTripSales(tripOrders.get(t.id)??[],pumps.get(t.id)??[]),
       ...(t.load_review?.status==='pending'&&!own?{load_review:{...t.load_review,
         deferred:ordersOutsideLoad(orderRows.filter(o=>o.trip_id===t.id&&o.status==='assigned'),t.load_review.items)
           .map(({id,version,water,address,window_start,window_end})=>({id,version,water,address,window_start,window_end})),

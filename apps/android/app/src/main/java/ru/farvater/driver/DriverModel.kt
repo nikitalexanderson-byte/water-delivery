@@ -41,6 +41,19 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
         soundsEnabled = enabled
     }
 
+    var orderPopups by mutableStateOf(appearance.getBoolean("order_popups", true))
+        private set
+    var orderPopup by mutableStateOf<String?>(null)
+        private set
+
+    fun chooseOrderPopups(enabled: Boolean) {
+        appearance.edit().putBoolean("order_popups", enabled).apply()
+        orderPopups = enabled
+        if (!enabled) orderPopup = null
+    }
+
+    fun consumeOrderPopup() { orderPopup = null }
+
     fun previewSound() {
         if (soundsEnabled) sounds.play(OperationCue.Completed)
     }
@@ -255,13 +268,20 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val oldDay = day
-        val newOrderUpdate = updatedDay.orderUpdates.firstOrNull { it !in oldDay?.orderUpdates.orEmpty() }
-        if (newOrderUpdate != null) {
-            reminders.routeChanged(selected, newOrderUpdate.title)
-        } else if (announceChanges && oldDay != null && updatedDay.shift?.published == true &&
+        if (selected == today) {
+            val key = "notice-seen:$account"
+            val previous = store.get(key)
+            val seen = previous?.takeIf { it.optString("date") == selected }?.optJSONObject("versions") ?: JSONObject()
+            val fresh = updatedDay.orderUpdates.filter { it.version > seen.optInt(it.orderId.toString()) }
+            if (fresh.isNotEmpty()) {
+                fresh.forEach { seen.put(it.orderId.toString(), it.version) }
+                store.put(key, json("date" to selected, "versions" to seen))
+                if (orderPopups) orderPopup = if (fresh.size == 1) fresh.first().title else "Новые изменения заказов · ${fresh.size}"
+            }
+        }
+        if (announceChanges && updatedDay.orderUpdates.isEmpty() && oldDay != null && updatedDay.shift?.published == true &&
             oldDay.stops != updatedDay.stops) {
             message = "Маршрут обновлён. Проверьте список точек."
-            reminders.routeChanged(selected)
         }
         day = updatedDay
         reminders.sync(updatedDay, selected, config.getString("timezone"))
@@ -274,6 +294,9 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
 
     fun readOrderUpdate(update: OrderUpdate) = action {
         api.call("orders/${update.orderId}/read-update", token, json("version" to update.version))
+        day = day?.let { current -> current.copy(orderUpdates = current.orderUpdates.filterNot {
+            it.orderId == update.orderId && it.version <= update.version
+        }) }
         this.update(announceChanges = false)
     }
 

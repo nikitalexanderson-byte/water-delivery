@@ -48,7 +48,10 @@ internal fun SaleDialog(
     var phone by rememberSaveable { mutableStateOf("") }
     var address by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("retail") }
-    val customer = if (stop == null) newSaleCustomer(name, phone, address, category) else null
+    var mall by rememberSaveable { mutableStateOf(false) }
+    var floor by rememberSaveable { mutableStateOf("") }
+    val mallFloor = floor.trim().toIntOrNull()?.takeIf { it in -5..150 }
+    val customer = if (stop == null && !mall) newSaleCustomer(name, phone, address, category) else null
     var method by rememberSaveable { mutableStateOf(if (stop?.bank == true) "bank" else "cash") }
     var company by rememberSaveable { mutableStateOf(stop?.company.orEmpty()) }
     var paid by rememberSaveable { mutableStateOf<String?>(null) }
@@ -80,7 +83,8 @@ internal fun SaleDialog(
         confirm = {
             error =
                 when {
-                    stop == null && customer == null -> "Проверьте имя, телефон и адрес нового клиента"
+                    stop == null && !mall && customer == null -> "Проверьте имя, телефон и адрес нового клиента"
+                    mall && mallFloor == null -> "Укажите этаж ТЦ"
                     option == null -> "Выберите доступный бренд"
                     units == null || units !in 1..option.free ->
                         "Укажите количество в пределах свободного запаса"
@@ -106,6 +110,7 @@ internal fun SaleDialog(
                                 "empty" to collected,
                             ).apply {
                                 if (stop != null) put("customer_order_id", stop.id)
+                                else if (mall) put("mall_floor", mallFloor)
                                 else put("new_customer", customer)
                                 if (pump && pumpUnits != null && pumpUnitPrice != null)
                                     put("pump", json("quantity" to pumpUnits, "unit_price" to pumpUnitPrice))
@@ -123,11 +128,17 @@ internal fun SaleDialog(
                 Heading(stop.name)
                 Muted(stop.address)
             } else {
-                Heading("Новый клиент")
-                Input("Имя клиента", name, { name = it }, KeyboardType.Text)
-                Input("Телефон", phone, { phone = it }, KeyboardType.Phone)
-                Input("Адрес выдачи", address, { address = it }, KeyboardType.Text)
-                Choices(listOf("retail" to "Розничный клиент", "wholesale" to "Оптовый клиент"), category) { category = it }
+                Choices(listOf("address" to "Продажа по адресу", "mall" to "ТЦ Тёплый Стан, учёт по этажам"),
+                    if (mall) "mall" else "address") { mall = it == "mall" }
+                if (mall) {
+                    Input("Этаж ТЦ", floor, { floor = it }, KeyboardType.Text)
+                } else {
+                    Heading("Новый клиент")
+                    Input("Имя клиента", name, { name = it }, KeyboardType.Text)
+                    Input("Телефон", phone, { phone = it }, KeyboardType.Phone)
+                    Input("Адрес выдачи", address, { address = it }, KeyboardType.Text)
+                    Choices(listOf("retail" to "Розничный клиент", "wholesale" to "Оптовый клиент"), category) { category = it }
+                }
             }
         }
         CardBlock {

@@ -1116,3 +1116,37 @@ test('Продажа помпы входит в оплату смены и не 
     assert.equal((await http('POST',path,'driver1',sale,randomUUID())).status,409);
   }finally{now=initial;}
 });
+
+test('Итог визита объединяет заказ и допродажу, а продажи ТЦ суммируются по этажам',async()=>{
+  const initial=now;
+  now=new Date(localTime('08:00').getTime()+94*86400000);
+  const {today:date}=calendar(config,now);
+  try{
+    const {vehicles}=await success(http('GET','/resources','operator'));
+    const shift=await post('operator','/shifts',{date,driver_id:accounts.driver1.user.id,vehicle_id:vehicles[0].id,
+      start_min:480,end_min:1200});
+    await post('driver1','/shifts/'+shift.id+'/confirm',{});
+    const order=await post('operator','/orders',{...details(date),name:'Клиент А',water:30,new_shells:0});
+    await post('operator','/plan',{date,order_id:order.id,shift_id:shift.id});
+    const [trip]=(await day('driver1',date)).trips;
+    await post('driver1','/trips/'+trip.id+'/start',{actual_start:480,water:70});
+    const initialOrder=(await day('driver1',date)).orders.find(o=>o.id===order.id);
+    await post('driver1','/orders/'+order.id+'/deliver',{version:initialOrder.version,empty:0,paid:true});
+    const salePath='/trips/'+trip.id+'/sale';
+    const sale={water_price:25000,new_shells:0,empty:0,paid:true,payment_method:'cash'};
+    await post('driver1',salePath,{...sale,customer_order_id:order.id,water:10});
+    await post('driver1',salePath,{...sale,water:2,new_customer:{name:'Клиент Б',phone:'+70000000009',
+      address:initialOrder.address,category:'retail'}});
+    await post('driver1',salePath,{...sale,mall_floor:2,water:3});
+    await post('driver1',salePath,{...sale,mall_floor:2,water:4});
+    await post('driver1',salePath,{...sale,mall_floor:3,water:5});
+    const current=await day('operator',date);
+    const groups=current.trips[0].sale_groups;
+    const client=groups.find(g=>g.name==='Клиент А');
+    assert.deepEqual(client.delivery_ids,[order.id]);
+    assert.deepEqual([client.water,client.amount],[40,Number(initialOrder.total)+250000]);
+    assert.equal(groups.find(g=>g.name==='Клиент Б').water,2);
+    assert.deepEqual(current.shifts[0].mall_sales.map(g=>[g.mall_floor,g.water]),[[2,7],[3,5]]);
+    assert.ok(current.orders.filter(o=>o.mall_floor!=null).every(o=>o.phone===''));
+  }finally{now=initial;}
+});

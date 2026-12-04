@@ -30,7 +30,7 @@ export async function createOrder(tx,user,data,config,now){
   const consent=sameDayConsent(data,config,now);
   let customer;
   if(data.customer_id){
-    customer=await one(tx,'SELECT * FROM customers WHERE id=$1 AND team_id=$2',[data.customer_id,user.team_id]);
+    customer=await one(tx,'SELECT * FROM customers WHERE id=$1 AND team_id=$2 AND mall_floor IS NULL',[data.customer_id,user.team_id]);
     ensure(customer,'Клиент не найден',404);
   }else{
     customer=await one(tx,'INSERT INTO customers(name,phone,address,team_id) VALUES($1,$2,$3,$4) RETURNING *',
@@ -185,6 +185,11 @@ export async function allocate(tx,user,input,config,now){
   await persistPlans(tx,trips,result.trips,config);
   if(source){
     await rebuildAfterRemoval(tx,source.shift_id,source.id,config,now);
+    const updated=await one(tx,'SELECT version FROM orders WHERE id=$1',[input.order_id]);
+    const former=day.shifts.find(s=>s.id===source.shift_id);
+    const destination=day.shifts.find(s=>s.id===input.shift_id);
+    await notifyDriver(tx,user,former.driver_id,input.order_id,input.date,updated.version,'removed');
+    await notifyDriver(tx,user,destination.driver_id,input.order_id,input.date,updated.version,'assigned');
     await audit(tx,user,'order.reassigned',input.order_id,{from_shift:source.shift_id,to_shift:input.shift_id,version:input.version});
   }else{
     const incoming=new Map(queue.map(order=>[order.id,order]));
@@ -192,7 +197,7 @@ export async function allocate(tx,user,input,config,now){
       const order=incoming.get(stop.order_id);
       if(!order)continue;
       await audit(tx,user,'order.assigned',stop.order_id,{to_shift:trip.shift_id});
-      if(order.load_deferred){
+      if(order.load_deferred||trips.some(t=>t.status==='active'&&t.shift_id===trip.shift_id&&t.number===trip.number)){
         const {version}=await one(tx,'SELECT version FROM orders WHERE id=$1',[order.id]);
         const shift=day.shifts.find(s=>s.id===trip.shift_id);
         await notifyDriver(tx,user,shift.driver_id,order.id,order.date,version,'assigned');
@@ -302,6 +307,7 @@ export async function changeOrder(tx,user,id,input,action,config,now){
       [moved?input.date:order.date,moved?input.window_start:order.window_start,moved?input.window_end:order.window_end,
       moved?'pending':'cancelled',id]);
     if(order.trip_id) await rebuildAfterRemoval(tx,order.shift_id,order.trip_id,config,now,inFlight);
+    if(order.driver_id)await notifyDriver(tx,user,order.driver_id,id,order.date,order.version+1,moved?'rescheduled':'cancelled');
   }
   await audit(tx,user,'order.'+action,id,{version:input.version});
   return {ok:true};

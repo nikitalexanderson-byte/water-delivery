@@ -296,9 +296,27 @@ test('экспедитор видит пять точек без координ�
     await editor.getByLabel('Инструкции экспедитору').fill('Вход со двора');
     await editor.getByRole('button',{name:'Сохранить изменения'}).click();
     await expect(page.getByRole('status')).toContainText('Экспедитору отправлено уведомление');
+    let duplicateSnapshot;
+    let replay=false;
+    await worker.route('**/api/day?*',async route=>{
+      const response=await route.fetch();
+      const data=await response.json();
+      const update=data.order_updates?.find(item=>item.order_id===orders[0].id);
+      if(update)duplicateSnapshot=update;
+      if(update||replay){
+        const duplicate=update??duplicateSnapshot;
+        if(duplicate)data.order_updates=[duplicate,duplicate,duplicate];
+      }
+      await route.fulfill({response,json:data});
+    });
     await worker.getByRole('button',{name:'Обновить данные'}).click();
     const notice=worker.getByRole('region',{name:'Изменения заказов'});
     await expect(notice).toContainText('Оператор изменил заказ №'+orders[0].id);
+    await expect(notice.getByRole('button',{name:'Отметить прочитанным'})).toHaveCount(1);
+    await expect(worker.locator('.driver-order-popup')).toContainText('Оператор изменил заказ №'+orders[0].id);
+    await worker.getByRole('button',{name:'Закрыть уведомление'}).click();
+    await worker.getByRole('button',{name:'Обновить данные'}).click();
+    await expect(worker.locator('.driver-order-popup')).toHaveCount(0);
     await expect(worker.getByText('Точек без координат: 4. Все остановки доступны в режиме «Схема».')).toBeVisible();
     await expect(map.getByRole('button',{name:'Схема'})).toHaveAttribute('aria-pressed','true');
     await expect(map.locator('.stop-icon')).toHaveCount(5);
@@ -323,8 +341,24 @@ test('экспедитор видит пять точек без координ�
     await worker.getByRole('dialog',{name:/Прибыл · заказ/}).getByRole('button',{name:'Прибыл',exact:true}).click();
     await expect(detail).toContainText('Экспедитор отметил прибытие');
     await detail.getByRole('button',{name:'Закрыть'}).click();
+    replay=true;
     await notice.getByRole('button',{name:'Отметить прочитанным'}).click();
     await expect(notice).toHaveCount(0);
+    replay=false;
+    const refreshed=page.waitForResponse(response=>response.url().includes('/api/day?')&&response.ok());
+    await page.getByRole('button',{name:'Обновить данные'}).click();
+    await refreshed;
+    await page.getByRole('button',{name:'Редактировать заказ №'+orders[0].id,exact:true}).click();
+    await editor.getByText('Этаж, въезд и инструкции',{exact:true}).click();
+    await editor.getByLabel('Инструкции экспедитору').fill('Новый вход с улицы');
+    await editor.getByRole('button',{name:'Сохранить изменения'}).click();
+    await expect(editor).toBeHidden();
+    await worker.getByRole('button',{name:'Обновить данные'}).click();
+    await expect(worker.locator('.driver-order-popup')).toContainText('Оператор изменил заказ №'+orders[0].id);
+    await worker.getByText('Уведомления',{exact:true}).click();
+    await worker.getByRole('checkbox',{name:'Показывать всплывающие уведомления'}).uncheck();
+    await expect(worker.locator('.driver-order-popup')).toHaveCount(0);
+    await expect(notice).toContainText('Оператор изменил заказ №'+orders[0].id);
 
     await current.getByRole('button',{name:'Продажа на месте',exact:true}).click();
     const sale=worker.getByRole('dialog',{name:'Продажа на месте'});
