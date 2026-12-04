@@ -16,12 +16,14 @@ internal fun newSaleCustomer(name: String, phone: String, address: String, categ
 }
 
 internal fun readSalePrice(value: String): Long? = readRubles(value)?.takeIf { it <= 10_000_000 }
+internal fun saleRubles(kopecks: Long): String = BigDecimal.valueOf(kopecks, 2).toPlainString().replace('.', ',')
 
 @Composable
 internal fun SaleDialog(
     stop: Stop?,
     options: List<SaleOption>,
     shellPrice: Long?,
+    pumpPrice: Long?,
     close: () -> Unit,
     enabled: Boolean,
     serverError: String,
@@ -37,7 +39,7 @@ internal fun SaleDialog(
             mutableStateOf(
                 option
                     ?.let {
-                        BigDecimal.valueOf(it.product.price, 2).toPlainString().replace('.', ',')
+                        saleRubles(it.product.price)
                     }
                     .orEmpty()
             )
@@ -50,17 +52,23 @@ internal fun SaleDialog(
     var method by rememberSaveable { mutableStateOf(if (stop?.bank == true) "bank" else "cash") }
     var company by rememberSaveable { mutableStateOf(stop?.company.orEmpty()) }
     var paid by rememberSaveable { mutableStateOf<String?>(null) }
+    var pump by rememberSaveable { mutableStateOf(false) }
+    var pumps by rememberSaveable { mutableStateOf("1") }
+    var pumpRubles by rememberSaveable { mutableStateOf(pumpPrice?.let(::saleRubles).orEmpty()) }
     var error by rememberSaveable { mutableStateOf("") }
     val units = readCount(quantity)
     val newShells = readCount(shells)
     val collected = readCount(empty)
     val unitPrice = readSalePrice(price)
+    val pumpUnits = readCount(pumps)?.takeIf { it in 1..10_000 }
+    val pumpUnitPrice = readSalePrice(pumpRubles)?.takeIf { it > 0 }
+    val pumpAmount = if (!pump) 0L else if (pumpUnits != null && pumpUnitPrice != null) pumpUnits * pumpUnitPrice else null
     val total =
-        if (units != null && newShells != null && unitPrice != null && (newShells == 0 || shellPrice != null))
+        if (units != null && newShells != null && unitPrice != null && pumpAmount != null && (newShells == 0 || shellPrice != null))
             runCatching {
                     Math.addExact(
                         Math.multiplyExact(units.toLong(), unitPrice),
-                        Math.multiplyExact(newShells.toLong(), shellPrice ?: 0),
+                        Math.addExact(Math.multiplyExact(newShells.toLong(), shellPrice ?: 0), pumpAmount),
                     )
                 }
                 .getOrNull()
@@ -79,6 +87,7 @@ internal fun SaleDialog(
                     newShells == null || newShells > units ->
                         "Количество новой тары превышает количество воды"
                     newShells > 0 && shellPrice == null -> "Обновите смену, чтобы загрузить цену тары"
+                    pump && pumpAmount == null -> "Проверьте количество и цену помп"
                     unitPrice == null || total == null -> "Проверьте цену воды"
                     collected == null || collected > 10_000 -> "Проверьте количество принятой тары"
                     method == "bank" && company.isBlank() -> "Укажите название компании для безнала"
@@ -98,6 +107,8 @@ internal fun SaleDialog(
                             ).apply {
                                 if (stop != null) put("customer_order_id", stop.id)
                                 else put("new_customer", customer)
+                                if (pump && pumpUnits != null && pumpUnitPrice != null)
+                                    put("pump", json("quantity" to pumpUnits, "unit_price" to pumpUnitPrice))
                             }
                         )
                         ""
@@ -135,6 +146,15 @@ internal fun SaleDialog(
             shellPrice?.let { PairLine("Цена новой тары", money(it)) }
             Input("Продано новой", shells, { shells = it }, suffix = "шт.")
             Input("Принято пустой", empty, { empty = it }, suffix = "шт.")
+        }
+        CardBlock {
+            Choices(listOf("no" to "Без помпы", "yes" to "Добавить помпу для воды"), if (pump) "yes" else "no") {
+                pump = it == "yes"
+            }
+            if (pump) {
+                Input("Количество помп", pumps, { pumps = it }, suffix = "шт.")
+                Input("Цена за помпу", pumpRubles, { pumpRubles = it }, KeyboardType.Decimal, suffix = "₽")
+            }
         }
         CardBlock {
             Heading("Оплата")

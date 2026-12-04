@@ -10,7 +10,7 @@ import {Reports} from './Reports';
 import {Resources} from './Resources';
 import {TripStockCorrection} from './TripStockCorrection';
 import {PasswordDialog} from './PasswordDialog';
-import {Catalog,ProductDialog} from './Catalog';
+import {Catalog,ProductDialog,PumpPriceDialog} from './Catalog';
 import {Registration} from './Registration';
 import {Sidebar,DayToolbar,MobileWorkspaceMenu,titles} from './WorkspaceShell';
 import {Customers} from './Customers';
@@ -162,7 +162,8 @@ function Workspace({session,exit,theme,toggle}) {
     locationControls={activeTrip&&<DriverTrackingPanel tracking={tracking}/>}
     onEdit={editable?id=>editOrder(day.orders.find(o=>o.id===id),true):undefined}/></React.Suspense>}
   {day&&tab==='report'&&<Reports key={date} reports={day.reports} date={date} send={send} download={path=>response(path,{csv:true})} refresh={refresh}/>}
-  {day&&tab==='catalog'&&<Catalog products={day.products||[]} canEdit={administrator} edit={product=>setDialog({kind:'product',product})}/>}
+  {day&&tab==='catalog'&&<Catalog products={day.products||[]} canEdit={administrator} edit={product=>setDialog({kind:'product',product})}
+    pumpPrice={day.pump_price} editPump={()=>setDialog({kind:'pump-price'})}/>}
   </main></div>
   {mobileMenu&&<MobileWorkspaceMenu kind={mobileMenu} user={user} tab={tab} navigate={mobileNavigate} theme={theme}
     toggle={toggle} password={changePassword} logout={logout} close={()=>setDialog(null)}/>}
@@ -174,6 +175,7 @@ function Workspace({session,exit,theme,toggle}) {
     open={order=>{setDate(order.date);setDialog({kind:'order',id:order.id});setMessage('');}}/>}
   {day&&(dialog?.kind==='new'||dialog?.kind==='edit')&&<NewOrder date={dialog.kind==='edit'?dialog.previous.date:date} editing={dialog.kind==='edit'} previous={dialog.previous} locate={dialog.locate} get={get} products={day.products||[]} config={config} send={send} close={()=>setDialog(null)} saved={saved}/>}
   {day&&dialog?.kind==='product'&&<ProductDialog product={dialog.product} send={send} close={()=>setDialog(null)} saved={note=>saved(date,note)}/>}
+  {day&&dialog?.kind==='pump-price'&&<PumpPriceDialog pumpPrice={day.pump_price} send={send} close={()=>setDialog(null)} saved={note=>saved(date,note)}/>}
   {day&&dialog?.kind==='resources'&&<Resources date={date} get={get} send={send} close={()=>setDialog(null)} refresh={saved} canEditVehicles={administrator}/>}
   {day&&dialog?.kind==='stock-correction'&&<TripStockCorrection trip={dialog.trip} shift={dialog.shift} products={day.products}
     send={send} close={()=>setDialog(null)} saved={note=>saved(date,note)}/>}

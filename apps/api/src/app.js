@@ -10,8 +10,8 @@ import {orderArchive,orderCalendar} from './order-calendar.js';
 import {findCustomers,readCustomerHistory} from './customers.js';
 import {createPlaceSearch,PlaceSearchError} from './places.js';
 import {createRoadRouter,exampleStops,tripStops} from './road-routes.js';
-import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,refreshShiftPlan,suggestAssignments} from './orders.js';
-import {confirmShift,startTrip,correctTripStock,arrive,deliver,returnTrip,settle} from './execution.js';
+import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,refreshShiftPlan,suggestAssignments,decideTripLoad} from './orders.js';
+import {confirmShift,startTrip,correctTripStock,requestTripLoad,arrive,deliver,returnTrip,sellPump,settle} from './execution.js';
 import {reportCsv} from './csv.js';
 import {catalog,createProduct,editProduct} from './products.js';
 import {failDelivery,onSiteSale} from './outcomes.js';
@@ -305,6 +305,10 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
   action('/orders/:id/active-trip',office,v.version,(tx,u,b,r)=>moveIntoActiveTrip(tx,u,idOf(r),b,teamConfig(u),clock()));
   action('/trips/:id/stock-correction',office,v.stockCorrection,
     (tx,u,b,r)=>correctTripStock(tx,u,idOf(r),b),{repeat:true});
+  action('/trips/:id/load-request',drivers,v.loadRequest,
+    (tx,u,b,r)=>requestTripLoad(tx,u,idOf(r),b,teamConfig(u),clock()),{repeat:true});
+  action('/trips/:id/load-decision',office,v.loadDecision,
+    (tx,u,b,r)=>decideTripLoad(tx,u,idOf(r),b,teamConfig(u),clock()),{repeat:true});
   action('/orders/:id',office,v.orderEdit,async(tx,u,b,r)=>{
     const settings=teamConfig(u),now=clock();
     const result=await changeOrder(tx,u,idOf(r),b,'edit',settings,now);
@@ -319,6 +323,11 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
   });
   action('/products',administrators,v.product,createProduct);
   action('/products/:id',administrators,v.product.partial(),(tx,u,b,r)=>editProduct(tx,u,idOf(r),b),{method:'patch'});
+  action('/pump-price',administrators,v.pumpPrice,async(tx,u,b)=>{
+    await tx.query('UPDATE teams SET pump_price=$2 WHERE id=$1',[u.team_id,b.unit_price]);
+    await audit(tx,u,'pump.price_changed',u.team_id,b);
+    return {ok:true};
+  },{method:'patch'});
   action('/accounts',administrators,v.account,async(tx,u,b)=>{
     const result=await one(tx,'INSERT INTO accounts(email,name,role,password_hash,team_id) VALUES($1,$2,$3,$4,$5) RETURNING id',
       [b.email,b.name,b.role,await passwordHash(b.password),u.team_id]);
@@ -371,6 +380,7 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
   action('/orders/:id/deliver',drivers,v.complete,(tx,u,b,r)=>deliver(tx,u,idOf(r),b),{repeat:true});
   action('/orders/:id/fail',drivers,v.failure,(tx,u,b,r)=>failDelivery(tx,u,idOf(r),b),{repeat:true});
   action('/trips/:id/sale',drivers,v.sale,(tx,u,b,r)=>onSiteSale(tx,u,idOf(r),b,config),{repeat:true});
+  action('/trips/:id/pump-sale',drivers,v.pumpSale,(tx,u,b,r)=>sellPump(tx,u,idOf(r),b),{repeat:true});
   action('/trips/:id/return',drivers,v.returned,async(tx,u,b,r)=>{
     const shiftId=await returnTrip(tx,u,idOf(r),b);
     await refreshShiftPlan(tx,shiftId,teamConfig(u),clock(),false);

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import {Empty, Icon} from './ui';
+import React, { useEffect, useRef, useState } from 'react';
+import {Empty, Icon, money} from './ui';
 import {minuteText, shiftStates, tripStates} from './api';
 
 function PendingOrder({order,shifts,onAssign,onOpen,canPlan,working,suggestion,reason,retryToday}) {
@@ -9,6 +9,7 @@ function PendingOrder({order,shifts,onAssign,onOpen,canPlan,working,suggestion,r
   const extra=suggestion?.extra_driving_minutes;
   return <div className="queue-row"><div><button className="link-button" onClick={()=>onOpen(order.id)}>№ {order.id} · {order.name}</button>
     <small>{order.address} · {minuteText(order.window_start)}–{minuteText(order.window_end)} · <span className="measure">{order.water} бут.</span></small>
+    {order.load_deferred&&<small>Нужно назначить после согласования загрузки</small>}
     {order.reason && <small className="reason">{order.reason}</small>}
     {!order.address_verified && !order.reason && <small className="reason">Адрес ожидает подтверждения</small>}
   </div>{crew&&<div className="smart-suggestion">
@@ -33,12 +34,15 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
   const [desiredSmart,setDesiredSmart]=useState(null);
   const [preview,setPreview]=useState(null);
   const [previewError,setPreviewError]=useState('');
+  const loadAttempt=useRef(null);
   const {orders,shifts,trips}=day;
   const queue=orders.filter(o=>o.status==='pending');
   const smartToday=canPlan&&date===config.today;
+  const previewEnabled=smartToday&&queue.length>0;
+  const loadReviews=smartToday?trips.filter(t=>t.load_review?.status==='pending'):[];
   useEffect(()=>{setSmart(Boolean(day.smart_routing_enabled));},[day.smart_routing_enabled]);
   useEffect(()=>{
-    if(!smartToday||!smart||!day.orders.some(order=>order.status==='pending')){
+    if(!previewEnabled||!day.orders.some(order=>order.status==='pending')){
       setPreview(null);setPreviewError('');
       return;
     }
@@ -49,9 +53,11 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
       if(!request.signal.aborted){setPreview(null);setPreviewError(err.message);}
     });
     return ()=>request.abort();
-  },[date,day,get,smart,smartToday]);
-  const suggestions=new Map((smartToday&&smart?preview?.suggestions??[]:[]).map(item=>[item.order_id,item]));
-  const reasons=new Map((smartToday&&smart?preview?.unassigned??[]:[]).map(item=>[item.order_id,item.reason]));
+  },[date,day,get,previewEnabled]);
+  const suggestions=new Map((previewEnabled?preview?.suggestions??[]:[]).map(item=>[item.order_id,item]));
+  const reasons=new Map((previewEnabled?preview?.unassigned??[]:[]).map(item=>[item.order_id,item.reason]));
+  const shortage=queue.some(order=>order.address_verified&&/не хватает времени|конца смены|грузоподъёмности|свободного остатка|нет подтверждённых смен|согласованной загрузке|оба рейса/i
+    .test(reasons.get(order.id)??''));
   const shift=shifts.find(s=>s.id===selectedId)||shifts[0];
   const shiftTrips=trips.filter(t=>t.shift_id===shift?.id).sort((a,b)=>a.number-b.number);
   async function changeSmart(enabled) {
@@ -75,6 +81,17 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
       refresh();
     }catch(err){setError(err.message);refresh();}finally{setBusy(false);}
   }
+  async function decideLoad(trip,approve) {
+    const body={id:trip.load_review.id,approve,deferred:trip.load_review.deferred.map(({id,version})=>({id,version}))};
+    const signature=JSON.stringify(body);
+    if(loadAttempt.current?.signature!==signature)loadAttempt.current={signature,key:crypto.randomUUID()};
+    setError('');setMessage('');setBusy(true);
+    try {
+      const {deferred}=await send('/trips/'+trip.id+'/load-decision',body,'POST',loadAttempt.current.key);
+      setMessage(approve?`Загрузка согласована. В очередь распределения возвращено заказов: ${deferred}.`:
+        'Изменение загрузки отклонено.');
+    }catch(err){setError(err.message);}finally{refresh();setBusy(false);}
+  }
   async function bringForward(order){
     setBusy(true);setError('');setMessage('');
     try{
@@ -84,8 +101,26 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
     }catch(err){setError(err.message);}finally{refresh();setBusy(false);}
   }
   const base=config.base_address||'Производство в Сальково';
-  const problems=queue.filter(o=>o.reason||!o.address_verified).length;
+  const problems=queue.filter(o=>o.reason||!o.address_verified||reasons.has(o.id)).length;
   return <>{error&&<p className="error" role="alert">{error}</p>}{message&&<p role="status" className="success">{message}</p>}
+    {loadReviews.length>0&&<section className="early-orders" aria-label="Согласование загрузки">
+      <h3>Согласование загрузки</h3>
+      {loadReviews.map(trip=><div className="queue-row" key={trip.id}>
+        <div><strong>{shifts.find(s=>s.id===trip.shift_id)?.driver_name} · рейс {trip.number}</strong>
+          <small>Запрошено {trip.load_review.water} бут. · по плану {trip.planned_water} бут.</small>
+          {trip.load_review.items.map(item=><small key={item.product_id}>
+            {trip.stock_items.find(p=>p.product_id===item.product_id)?.name??day.products.find(p=>p.id===item.product_id)?.name}
+            {' · '}{item.water} бут.</small>)}
+          {trip.load_review.deferred.map(order=><small key={order.id}>
+            Вернётся в очередь №{order.id} · {order.address} · {order.water} бут. · {minuteText(order.window_start)}–{minuteText(order.window_end)}
+          </small>)}
+        </div>
+        <div className="actions">
+          <button type="button" className="primary" disabled={busy} onClick={()=>decideLoad(trip,true)}>Согласовать загрузку</button>
+          <button type="button" disabled={busy} onClick={()=>decideLoad(trip,false)}>Отклонить</button>
+        </div>
+      </div>)}
+    </section>}
     <section className="fleet-selector" aria-label="Выбор смены"><header><h2>Смены <span>{shifts.length}</span></h2><a href="#dispatch-queue">К очереди <Icon name="arrow" size={15}/></a></header>
     <div className="fleet-strip">{shifts.map(s=><button className="crew" aria-pressed={s.id===shift?.id} key={s.id} onClick={()=>select(s.id)}>
       <span className="crew-avatar" aria-hidden="true">{s.driver_name.split(' ').slice(0,2).map(word=>word[0]).join('')}</span>
@@ -113,6 +148,9 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
         <li className="base-stop"><span className="stop-time">{minuteText(t.actual_return)}</span><span className="point-marker"><Icon name="pin" size={15}/></span><div><strong>Возврат на базу</strong><small>{base}</small></div></li></ol>
         {extraSales.some(s=>s.source_order_id==null)&&<section aria-label="Продажи вне плановых остановок"><h4>Продажи вне плановых остановок</h4>
           {extraSales.filter(s=>s.source_order_id==null).map(s=><div key={s.id}><button className="link-button" onClick={()=>onOpen(s.id)}>№ {s.id} · {s.name} · <span className="measure">{s.water} бут.</span></button></div>)}</section>}
+        {t.pump_sales?.length>0&&<section aria-label="Продажи помп"><h4>Продажи помп</h4>
+          {t.pump_sales.map(sale=><p key={sale.id}>{sale.address} · {sale.quantity} шт. · {money(sale.amount)} ·
+            {sale.paid?' Оплата подтверждена':' Пока не оплачено'}</p>)}</section>}
         </article>;
       })}<p className="model-note"><Icon name="time" size={14}/>Время прибытия включает дорогу, окно и обслуживание точки.</p></div>:<Empty title="Рейсы ещё не сформированы" detail="После распределения здесь появятся остановки и время прибытия."/>}
     </section>
@@ -122,9 +160,12 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
         <input type="checkbox" role="switch" checked={desiredSmart??smart} disabled={busy}
           onChange={event=>changeSmart(event.target.checked)}/></label>
       {smart&&<small>Предлагает экспедитора. Заказ назначается после подтверждения.</small>}
-      {smart&&queue.length>0&&previewError&&<p role="status" className="reason">{previewError}</p>}
-      {smart&&queue.length>0&&!preview&&!previewError&&<small role="status">Подбираем экспедиторов…</small>}
+      {previewEnabled&&queue.length>0&&previewError&&<p role="status" className="reason">{previewError}</p>}
+      {previewEnabled&&queue.length>0&&!preview&&!previewError&&<small role="status">Подбираем экспедиторов…</small>}
     </div>}
+    <div aria-live="polite">{shortage&&<p className="notice">
+      Для части заказов нет подходящего рейса в согласованное окно. Если нужен дежурный транспорт, назначьте машину и дождитесь подтверждения смены экспедитором.
+    </p>}</div>
     {canPlan&&<div className="plan-action"><button className="primary" disabled={!queue.length||busy} onClick={()=>plan()}><Icon name="routes"/>{busy?'Идёт подбор…':'Распределить заказы'}</button></div>}
     {queue.length?<div className="queue">{queue.map(o=>{
       const suggestion=suggestions.get(o.id);

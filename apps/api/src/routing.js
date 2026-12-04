@@ -19,6 +19,16 @@ export function maxTripWater(vehicle) {
   return Math.min(vehicle.load_limit_bottles??Infinity,Math.floor((vehicle.capacity_kg-vehicle.extra_kg)/BOTTLE_KG));
 }
 
+export function ordersOutsideLoad(orders,items) {
+  const remaining=new Map(items.map(item=>[item.product_id,item.water]));
+  const priority=[...orders].sort((a,b)=>a.window_end-b.window_end || a.position-b.position || a.id-b.id);
+  return priority.filter(order=>{
+    if(!order.items?.length||order.items.some(item=>item.water>(remaining.get(item.product_id)??0)))return true;
+    for(const item of order.items)remaining.set(item.product_id,remaining.get(item.product_id)-item.water);
+    return false;
+  });
+}
+
 // Провайдер возвращает целые минуты между двумя точками заказа или базой (null).
 // Другая реализация может читать предварительно полученную матрицу дорожных времён.
 export function demoMapProvider(legMinutes) {
@@ -98,6 +108,9 @@ function schedule(shift, trips, rules, map, nowMin, checkLimits = true) {
     }
     if (!active && validate && bottles > maxTripWater(shift)) {
       return { issue: 'В рейсе недостаточно свободной грузоподъёмности' };
+    }
+    if(!active&&validate&&trip.approved_load&&ordersOutsideLoad(trip.stops,trip.approved_load).length){
+      return {issue:'В рейсе недостаточно воды по согласованной загрузке'};
     }
     const returnLeg = Math.ceil(map.travelMinutes(previous, BASE) * rules.trafficFactor);
     driving += returnLeg;

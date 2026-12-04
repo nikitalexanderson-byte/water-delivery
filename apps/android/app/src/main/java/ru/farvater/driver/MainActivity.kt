@@ -208,6 +208,7 @@ private fun DriverWorkspace(model: DriverModel) {
             "preview" -> tab = Tab.Route
             "report" -> tab = Tab.Stock
             "start",
+            "pump-sale",
             "return",
             "settle" -> open(task.kind, task.id)
         }
@@ -395,13 +396,16 @@ private fun DriverWorkspace(model: DriverModel) {
             }
         }
         "password" -> PasswordDialog(dismiss, !model.busy, serverError, model::changePassword)
+        "pump-sale" -> PumpSaleDialog(day?.pumpPrice, dismiss, !locked, serverError) { body ->
+            model.write("trips/$objectId/pump-sale", body, "Продажа помпы записана в смену", saved)
+        }
         "sale", "new_sale" -> {
             val existing = form == "sale"
             val point = if (existing) day?.stops?.find { it.id == objectId } else null
             val tripId = if (existing) point?.tripId else objectId
             val trip = day?.trips?.find { it.id == tripId }
             if (trip != null)
-                SaleDialog(point, day.sales(trip), model.shellPrice, dismiss, !locked, serverError) { body ->
+                SaleDialog(point, day.sales(trip), model.shellPrice, day.pumpPrice, dismiss, !locked, serverError) { body ->
                     model.write(
                         "trips/${trip.id}/sale",
                         body,

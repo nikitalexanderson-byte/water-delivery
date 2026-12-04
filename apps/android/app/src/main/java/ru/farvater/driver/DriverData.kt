@@ -44,13 +44,17 @@ internal data class Stop(
 
 internal data class Trip(
     val id: Int, val number: Int, val status: String, val plannedWater: Int,
-    val waterLeft: Int, val collected: Int, val startedAt: Int?, val stock: List<StockItem>, val base: MapBase? = null
+    val waterLeft: Int, val collected: Int, val startedAt: Int?, val stock: List<StockItem>, val base: MapBase? = null,
+    val approvedLoad: Map<Int, Int> = emptyMap(), val loadReviewStatus: String? = null, val reviewedWater: Int? = null,
+    val pumpSales: List<PumpSale> = emptyList(),
 )
+
+internal data class PumpSale(val address: String, val quantity: Int, val amount: Long, val paid: Boolean)
 
 internal data class Shift(
     val id: Int, val driver: String, val vehicle: String, val capacity: Int,
     val start: Int, val end: Int, val loader: Boolean, val status: String, val published: Boolean,
-    val bottleLimit: Int? = null
+    val bottleLimit: Int? = null, val defaultLoad: Int? = null,
 )
 
 internal data class Counts(val water: Int, val empty: Int, val cash: Long, val bank: Long) {
@@ -73,7 +77,7 @@ internal data class OrderUpdate(val orderId: Int, val version: Int, val kind: St
 }
 
 internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: List<Stop>, val report: Report?,
-    val products: List<Product>, val orderUpdates: List<OrderUpdate> = emptyList()) {
+    val products: List<Product>, val orderUpdates: List<OrderUpdate> = emptyList(), val pumpPrice: Long? = null) {
     fun sales(trip: Trip): List<SaleOption> {
         val reserved = stops.filter { it.tripId == trip.id && it.status == "assigned" }.flatMap { it.items }
         return saleOptions(products, trip.stock, reserved)
@@ -84,7 +88,8 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
                 Shift(it.getInt("id"), it.text("driver_name"), it.text("vehicle_name"),
                     it.getInt("capacity_kg"), it.getInt("start_min"), it.getInt("end_min"),
                     it.getBoolean("has_loader"), it.text("status"), it.getBoolean("published"),
-                    it.optInt("load_limit_bottles").takeIf { limit -> limit > 0 })
+                    it.optInt("load_limit_bottles").takeIf { limit -> limit > 0 },
+                    it.optInt("start_load_default").takeIf { limit -> limit > 0 })
             }
             val trips = data.getJSONArray("trips").mapObjects {
                 Trip(it.getInt("id"), it.getInt("number"), it.text("status"), it.getInt("planned_water"),
@@ -92,7 +97,16 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
                     if (it.isNull("actual_start")) null else it.getInt("actual_start"),
                     it.optJSONArray("stock_items")?.mapObjects { row ->
                         StockItem(row.getInt("product_id"), row.getString("name"), row.getInt("planned_water"), row.getInt("water_left"))
-                    }.orEmpty(), if (it.isNull("base_address")) null else MapBase.from(it))
+                    }.orEmpty(), if (it.isNull("base_address")) null else MapBase.from(it),
+                    approvedLoad = it.optJSONArray("approved_load")?.mapObjects { row ->
+                        row.getInt("product_id") to row.getInt("water")
+                    }?.toMap().orEmpty(),
+                    loadReviewStatus = it.optJSONObject("load_review")?.text("status"),
+                    reviewedWater = it.optJSONObject("load_review")?.optInt("water"),
+                    pumpSales = it.optJSONArray("pump_sales")?.mapObjects { row ->
+                        PumpSale(row.text("address"), row.getInt("quantity"), row.getLong("amount"), row.getBoolean("paid"))
+                    }.orEmpty(),
+                )
             }.sortedBy { it.number }
             val stops = data.getJSONArray("orders").mapObjects {
                 val onSite = it.text("origin") == "on_site"
@@ -128,7 +142,8 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
             val updates = data.optJSONArray("order_updates")?.mapObjects {
                 OrderUpdate(it.getInt("order_id"), it.getInt("version"), it.optString("kind", "edited"))
             }.orEmpty()
-            return Day(shift, trips, stops, report, products, updates)
+            return Day(shift, trips, stops, report, products, updates,
+                data.optLong("pump_price", -1).takeIf { it > 0 })
         }
     }
 }

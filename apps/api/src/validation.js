@@ -61,18 +61,26 @@ export const account=z.object({email:z.email().max(254).transform(s=>s.toLowerCa
   role:staffRole});
 export const product=z.object({name:text,water_price:price,active:z.boolean().optional()});
 export const start=z.object({actual_start:minute,water:count.min(1),items:z.array(counted).optional()});
+export const loadRequest=z.object({water:count.min(1),items:z.array(counted).min(1)});
+export const loadDecision=z.object({id:z.uuid(),approve:z.boolean(),
+  deferred:z.array(z.object({id,version:id}))});
 export const stockCorrection=z.object({revision:id,items:z.array(counted).min(1),empty:count,
   reason:z.string().trim().min(1).max(500)});
 export const complete=z.object({version:id,empty:count,paid:z.boolean()});
 export const failure=version.extend({reason:z.string().trim().min(1).max(500)});
+const pump=z.object({quantity:count.min(1),unit_price:price.min(1)});
+export const pumpPrice=z.object({unit_price:price.min(1).nullable()});
 export const sale=z.object({customer_order_id:id.optional(),
   new_customer:z.object({name:text,phone,address:text,category:z.enum(['retail','wholesale'])}).optional(),
   product_id:id.optional(),water:count.min(1),new_shells:count,water_price:price,
   payment_method:z.enum(['cash','bank']),company:z.string().trim().max(200).default(''),paid:z.boolean(),empty:count,
-  past_sale:z.object({revision:id,water_left:count}).optional()})
+  past_sale:z.object({revision:id,water_left:count}).optional(),pump:pump.optional()})
   .refine(x=>Boolean(x.customer_order_id)!==Boolean(x.new_customer),'Укажите точку рейса или нового клиента')
   .refine(x=>x.new_shells<=x.water,'Новой тары больше, чем воды')
   .refine(x=>x.payment_method!=='bank'||x.company,'Для безнала укажите компанию');
 export const returned=z.object({actual_return:minute});
+export const pumpSale=pump.extend({address:text,
+  payment_method:z.enum(['cash','bank']),company:z.string().trim().max(200).default(''),paid:z.boolean()})
+  .refine(x=>x.payment_method!=='bank'||x.company,'Для безнала укажите компанию');
 export const settlement=z.object({water:count,empty:count,cash:money,bank:money,loader_minutes:minute,items:z.array(counted).optional()});
 export const login=z.object({email:z.email().max(254).transform(v=>v.toLowerCase()),password:z.string().min(1).max(256)});

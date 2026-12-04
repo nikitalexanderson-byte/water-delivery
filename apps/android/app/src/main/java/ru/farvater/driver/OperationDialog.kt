@@ -170,13 +170,21 @@ internal fun OperationDialog(
     val loading = kind == "start"
     val stock = if (loading) trip?.stock.orEmpty() else day.trips.flatMap { it.stock }
     val brands = brandCounts(day.products, stock, loading)
-    val defaults = defaultBrandIds(stock, loading)
+    val plannedBrands = defaultBrandIds(stock, loading)
+    val approved = if (loading) trip?.approvedLoad.orEmpty() else emptyMap()
+    val defaults = plannedBrands + approved.filterValues { it > 0 }.keys
     var added by rememberSaveable(kind, id) { mutableStateOf(arrayListOf<Int>()) }
     val visible = brands.filter { it.id in defaults || it.id in added }
     var values by
-        rememberSaveable(kind, id, brands.map { it.id }) {
-            mutableStateOf(ArrayList(List(brands.size) { "" }))
+        rememberSaveable(kind, id, brands.map { it.id }, approved) {
+            mutableStateOf(ArrayList(brands.map { row ->
+                if (!loading) ""
+                else (approved[row.id] ?: if (plannedBrands.size == 1 && row.id in plannedBrands)
+                    shift.defaultLoad ?: shift.bottleLimit ?: row.expected else row.expected).toString()
+            }))
         }
+    val entered = enteredStock(visible, visible.map { row -> values[brands.indexOfFirst { it.id == row.id }] }, false)
+    val smaller = loading && entered != null && visible.any { (entered[it.id] ?: 0) < it.expected }
     var time by rememberSaveable { mutableStateOf("") }
     var empty by rememberSaveable { mutableStateOf("") }
     var cash by rememberSaveable { mutableStateOf("") }
@@ -195,7 +203,7 @@ internal fun OperationDialog(
         }
     val action =
         when (kind) {
-            "start" -> "Начать рейс"
+            "start" -> if (smaller) "Запросить согласование" else "Начать рейс"
             "return" -> "Зафиксировать возврат"
             "deliver" -> "Подтвердить доставку"
             "fail" -> "Сообщить оператору"
@@ -207,27 +215,25 @@ internal fun OperationDialog(
         onDismiss,
         confirm = {
             error = ""
-            val counts =
-                enteredStock(
-                    visible,
-                    visible.map { row -> values[brands.indexOfFirst { it.id == row.id }] },
-                    loading,
-                )
             val items =
                 JSONArray().apply {
-                    counts?.forEach { (productId, n) ->
+                    entered?.forEach { (productId, n) ->
                         put(json("product_id" to productId, "water" to n))
                     }
                 }
-            val full = counts?.values?.sum()
+            val full = entered?.values?.sum()
             val empties = readCount(empty)
             val minutes = readTime(time)
             when (kind) {
                 "start" ->
                     when {
                         trip == null -> error = "Обновите маршрут"
-                        full == null || full < trip.plannedWater ->
-                            error = "Проверьте загрузку каждого бренда по плану рейса"
+                        full == null || full == 0 -> error = "Введите количество загруженных бутылей по брендам"
+                        smaller -> submit(
+                            "trips/$id/load-request",
+                            json("water" to full, "items" to items),
+                            "Запрос отправлен оператору",
+                        )
                         minutes == null -> error = "Введите время выезда в формате чч:мм"
                         else ->
                             submit(
@@ -302,7 +308,7 @@ internal fun OperationDialog(
                 }
             }
         },
-        enabled = enabled,
+        enabled = enabled && (!loading || smaller || trip?.loadReviewStatus != "pending"),
         error = error.ifBlank { serverError },
     ) {
         when (kind) {
@@ -312,7 +318,9 @@ internal fun OperationDialog(
                     Heading(if (loading) "Фактическая загрузка" else "Возврат воды")
                     if (loading) {
                         Muted("Рейс ${trip?.number} · план ${trip?.plannedWater} бут. Укажите все фактически загруженные бутыли, включая запас.")
-                        shift.bottleLimit?.let { Muted("Лимит машины · $it бут.") }
+                        (shift.defaultLoad ?: shift.bottleLimit)?.let { Muted("Лимит машины · $it бут.") }
+                        if (smaller) Muted("Загрузка меньше плана. Отправьте новое количество оператору.")
+                        if (trip?.loadReviewStatus == "pending") Muted("Изменение загрузки ждёт согласования оператора.")
                     }
                     else Muted("Пересчитайте остатки по брендам. Введите 0 для пустой позиции.")
                     visible.forEach { row ->

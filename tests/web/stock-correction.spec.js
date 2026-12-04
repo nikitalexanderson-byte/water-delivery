@@ -14,7 +14,7 @@ async function auth(request,role){
   return {Authorization:'Bearer '+(await response.json()).token};
 }
 
-test('ручной ввод загрузки, запись состоявшейся продажи и уточнение остатка',async({page,browser,request})=>{
+test('загрузка по согласованию, прошлая продажа воды, помпы и уточнение остатка',async({page,browser,request})=>{
   const manager=await auth(request,'manager');
   const operator=await auth(request,'operator');
   async function post(path,data,headers=manager){
@@ -32,9 +32,15 @@ test('ручной ввод загрузки, запись состоявшей�
   const shift=await post('/shifts',{date:today,driver_id:driver.id,vehicle_id:vehicle.id,start_min:480,end_min:1080});
   await post('/shifts/'+shift.id+'/confirm',{},driverHeaders);
   const order=await post('/orders',{name:'Учебный клиент',phone:'+70000000716',address:'Учебный проезд, 18',
-    address_verified:true,date:today,window_start:480,window_end:1080,water:10,water_price:13500,
+    address_verified:true,date:today,window_start:480,window_end:950,water:10,water_price:13500,
+    category:'retail',payment_method:'cash'},operator);
+  const extra=await post('/orders',{name:'Точка из очереди',phone:'+70000000726',address:'Учебный проезд, 20',
+    address_verified:true,date:today,window_start:480,window_end:1080,water:5,water_price:13500,
     category:'retail',payment_method:'cash'},operator);
   await post('/plan',{date:today,order_id:order.id,shift_id:shift.id});
+  await post('/plan',{date:today,order_id:extra.id,shift_id:shift.id});
+  const setup=await request.patch('/api/pump-price',{headers:manager,data:{unit_price:60000}});
+  expect(setup.ok()).toBeTruthy();
   const desk=await browser.newContext();
   try{
     const worker=await desk.newPage();
@@ -45,9 +51,22 @@ test('ручной ввод загрузки, запись состоявшей�
     await worker.getByRole('button',{name:'Проверить загрузку и выехать'}).click();
     const load=worker.getByRole('dialog',{name:'Начать рейс'});
     await expect(load.getByText(/Лимит машины 130 бут/)).toBeVisible();
-    await expect(load.getByLabel(/фактически загружено/)).toHaveValue('');
-    await load.getByLabel('Фактическое время выезда').fill('08:00');
+    await expect(load.getByLabel(/фактически загружено/)).toHaveValue('130');
     await load.getByLabel(/фактически загружено/).fill('10');
+    await load.getByRole('button',{name:'Запросить согласование'}).click();
+    await expect(load).toBeHidden();
+    await expect(worker.getByText('Изменение загрузки ждёт согласования оператора.')).toBeVisible();
+    await signIn(page,'operator');
+    await page.getByRole('navigation').getByText('Маршруты',{exact:true}).click();
+    const review=page.getByRole('region',{name:'Согласование загрузки'});
+    await expect(review).toContainText('Вернётся в очередь №'+extra.id);
+    await review.getByRole('button',{name:'Согласовать загрузку'}).click();
+    await expect(review).toBeHidden();
+    await worker.getByRole('button',{name:'Обновить данные'}).click();
+    await expect(worker.getByText('Оператор согласовал загрузку 10 бут.')).toBeVisible();
+    await worker.getByRole('button',{name:'Проверить загрузку и выехать'}).click();
+    await expect(load.getByLabel(/фактически загружено/)).toHaveValue('10');
+    await load.getByLabel('Фактическое время выезда').fill('08:00');
     await load.getByRole('button',{name:'Начать рейс'}).click();
     await expect(load).toBeHidden();
     await worker.getByRole('button',{name:'Продажа на месте',exact:true}).click();
@@ -61,15 +80,24 @@ test('ручной ввод загрузки, запись состоявшей�
     await sale.getByLabel('Цена за бутыль, ₽').fill('280');
     await sale.getByLabel('Осталось полных бутылей этого бренда в машине, шт.').fill('30');
     await sale.getByLabel('Принято пустой тары, шт.').fill('3');
+    await sale.getByRole('checkbox',{name:'Добавить помпу для воды'}).check();
+    await expect(sale.getByLabel('Цена за помпу, ₽')).toHaveValue('600');
     await sale.getByLabel('Получена ли оплата').selectOption('yes');
     await sale.getByRole('button',{name:'Записать продажу'}).click();
     await expect(sale).toBeHidden();
     await expect(worker.getByRole('region',{name:'Продажи на месте'})).toContainText('Учебная продажа');
     const driverDay=await (await request.get('/api/day?date='+today,{headers:driverHeaders})).json();
     expect(driverDay.trips[0]).toMatchObject({water_left:30,empty_collected:3});
+    expect(driverDay.trips[0].pump_sales[0]).toMatchObject({quantity:1,amount:60000,paid:true});
 
-    await signIn(page,'operator');
-    await page.getByRole('navigation').getByText('Маршруты',{exact:true}).click();
+    await worker.getByRole('button',{name:'Продажа помпы',exact:true}).click();
+    const pump=worker.getByRole('dialog',{name:'Продажа помпы'});
+    await pump.getByLabel('Адрес продажи').fill('Учебный проезд, 22');
+    await expect(pump.getByLabel('Цена за помпу, ₽')).toHaveValue('600');
+    await pump.getByLabel('Получена ли оплата').selectOption('yes');
+    await pump.getByRole('button',{name:'Записать продажу'}).click();
+    await expect(worker.getByRole('region',{name:'Продажи помп'})).toContainText('Учебный проезд, 22');
+    await page.getByRole('button',{name:'Обновить данные'}).click();
     await page.getByRole('button',{name:/Экспедитор сверки.*ГАЗель для сверки/}).click();
     await page.getByRole('button',{name:'Уточнить остаток на борту'}).click();
     const correction=page.getByRole('dialog',{name:'Уточнить остаток на борту'});

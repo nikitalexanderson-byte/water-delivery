@@ -70,7 +70,7 @@ async function persistPlans(tx,existing,plans,config){
     if(!entity) entity=await one(tx,'INSERT INTO trips(shift_id,number,base_address,base_lat,base_lon) VALUES($1,$2,$3,$4,$5) RETURNING id',
       [trip.shift_id,trip.number,config.address,config.lat,config.lon]);
     for(const stop of trip.stops){
-      await tx.query(`UPDATE orders SET status='assigned',trip_id=$1,position=$2,eta=$3,version=version+1,reason=NULL
+      await tx.query(`UPDATE orders SET status='assigned',trip_id=$1,position=$2,eta=$3,version=version+1,reason=NULL,load_deferred=false
         WHERE id=$4 AND status IN ('pending','assigned') AND
           (trip_id IS DISTINCT FROM $1 OR position IS DISTINCT FROM $2 OR eta IS DISTINCT FROM $3)`,
         [entity.id,stop.position,stop.eta,stop.order_id]);
@@ -92,7 +92,8 @@ export async function refreshShiftPlan(tx,shiftId,config,now,checkLimits=true,re
   if(!trips.some(trip=>trip.status==='planned'||(refreshActive&&trip.status==='active'))) return;
   const shift=await one(tx,`SELECT s.*,s.date::text AS date,v.capacity_kg,v.extra_kg,v.total_height_mm,v.load_limit_bottles
     FROM shifts s JOIN vehicles v ON v.id=s.vehicle_id WHERE s.id=$1`,[shiftId]);
-  const orders=await rows(tx,`SELECT o.* FROM orders o JOIN trips t ON o.trip_id=t.id
+  const orders=await rows(tx,`SELECT o.*,COALESCE((SELECT json_agg(json_build_object('product_id',i.product_id,'water',i.water))
+    FROM order_items i WHERE i.order_id=o.id),'[]'::json) AS items FROM orders o JOIN trips t ON o.trip_id=t.id
     WHERE t.shift_id=$1 ORDER BY t.number,o.position,o.id`,[shiftId]);
   const {today,minute}=calendar(config,now);
   const result=shiftSchedule({shift,trips:await routeTrips(tx,trips,orders),settings:config.routing,
@@ -101,18 +102,45 @@ export async function refreshShiftPlan(tx,shiftId,config,now,checkLimits=true,re
   await persistPlans(tx,trips,result.timetable,config);
 }
 
+export async function decideTripLoad(tx,user,id,input,config,now){
+  const date=calendar(config,now).today;
+  const day=await dayView(tx,user,date,config,now,{includeCustomers:false});
+  const trip=day.trips.find(t=>t.id===id);
+  ensure(trip,'Рейс не найден',404);
+  const review=trip.load_review;
+  ensure(trip.status==='planned'&&review?.status==='pending'&&review.id===input.id,
+    'Заявка на изменение загрузки уже изменилась. Обновите маршруты');
+  if(input.approve){
+    const deferred=review.deferred.map(({id,version})=>({id,version}));
+    ensure(deferred.length===input.deferred.length&&deferred.every((order,index)=>
+      order.id===input.deferred[index].id&&order.version===input.deferred[index].version),
+    'Заказы рейса изменились. Обновите маршруты и проверьте список');
+    await tx.query(`UPDATE orders SET status='pending',trip_id=NULL,position=NULL,eta=NULL,reason=NULL,
+      version=version+1,load_deferred=true WHERE id=ANY($1::int[])`,[deferred.map(o=>o.id)]);
+    await tx.query('UPDATE trips SET approved_load=$2,load_review=$3 WHERE id=$1',
+      [id,JSON.stringify(review.items),JSON.stringify({id:review.id,status:'approved',water:review.water})]);
+    await rebuildAfterRemoval(tx,trip.shift_id,id,config,now);
+    await audit(tx,user,'trip.load_approved',id,{water:review.water,deferred:deferred.map(o=>o.id)});
+    return {deferred:deferred.length};
+  }
+  await tx.query('UPDATE trips SET load_review=$2 WHERE id=$1',
+    [id,JSON.stringify({id:review.id,status:'declined',water:review.water})]);
+  await audit(tx,user,'trip.load_declined',id,{water:review.water});
+  return {deferred:0};
+}
+
 export async function suggestAssignments(tx,user,date,config,now){
   const {today,minute}=calendar(config,now);
   ensure(date===today,'Подбор по геопозиции доступен на сегодня');
   const day=await dayView(tx,user,date,config,now,{includeCustomers:false});
-  if(!day.smart_routing_enabled)return {suggestions:[],unassigned:[]};
   const orders=day.orders.filter(order=>order.status==='pending');
   if(!orders.length)return {suggestions:[],unassigned:[]};
-  const locations=await currentLocations(tx,user,date,now);
+  const locations=day.smart_routing_enabled?await currentLocations(tx,user,date,now):[];
   const trips=await routeTrips(tx,day.trips,day.orders,locations);
   const {suggestions,unassigned}=planOrders({orders,shifts:day.shifts,trips,settings:config.routing,
     nowMin:minute,allowActive:true,smart:true});
-  return {suggestions,unassigned};
+  const deferred=new Set(orders.filter(o=>o.load_deferred).map(o=>o.id));
+  return {suggestions:day.smart_routing_enabled?suggestions:suggestions.filter(o=>deferred.has(o.order_id)),unassigned};
 }
 
 export async function allocate(tx,user,input,config,now){
@@ -120,7 +148,7 @@ export async function allocate(tx,user,input,config,now){
   ensure(input.date>=today,'Нельзя распределить заказы на прошедший день');
   const day=await dayView(tx,user,input.date,config,now,{includeCustomers:false});
   const smart=input.suggested_trip!=null;
-  if(smart)ensure(input.date===today&&day.smart_routing_enabled,'Обновите предложение. Умный подбор отключён или дата изменилась.');
+  if(smart)ensure(input.date===today,'Обновите предложение. Дата изменилась.');
   if(input.shift_id)ensure(day.shifts.some(s=>s.id===input.shift_id),'Смена не найдена на выбранную дату',404);
   let queue=day.orders.filter(o=>o.status==='pending');
   let source;
@@ -128,7 +156,10 @@ export async function allocate(tx,user,input,config,now){
     const order=day.orders.find(o=>o.id===input.order_id);
     ensure(order,'Заказ не найден на выбранную дату',404);
     ensure(['pending','assigned'].includes(order.status),'Этот заказ нельзя назначить на рейс');
-    if(smart)ensure(order.status==='pending','Заказ уже назначен. Обновите очередь.');
+    if(smart){
+      ensure(day.smart_routing_enabled||order.load_deferred,'Обновите предложение. Подбор отключён.');
+      ensure(order.status==='pending','Заказ уже назначен. Обновите очередь.');
+    }
     if(order.status==='assigned' || input.version!==undefined){
       ensure(order.version===input.version,'Версия заказа изменилась. Обновите список и повторите назначение');
     }
@@ -143,7 +174,7 @@ export async function allocate(tx,user,input,config,now){
   // назначения, версии и ETA исходного маршрута остаются прежними.
   const shifts=input.shift_id?day.shifts.filter(s=>s.id===input.shift_id):day.shifts;
   const trips=input.shift_id?day.trips.filter(t=>t.shift_id===input.shift_id):day.trips;
-  const locations=smart?await currentLocations(tx,user,input.date,now):[];
+  const locations=smart&&day.smart_routing_enabled?await currentLocations(tx,user,input.date,now):[];
   const result=planOrders({orders:queue,shifts,trips:await routeTrips(tx,trips,day.orders,locations),
     settings:config.routing,targetShiftId:input.shift_id,nowMin:input.date===today?minute:0,allowActive:input.date===today&&!source,
     smart,targetTripNumber:input.suggested_trip});
@@ -156,9 +187,16 @@ export async function allocate(tx,user,input,config,now){
     await rebuildAfterRemoval(tx,source.shift_id,source.id,config,now);
     await audit(tx,user,'order.reassigned',input.order_id,{from_shift:source.shift_id,to_shift:input.shift_id,version:input.version});
   }else{
-    const incoming=new Set(queue.map(order=>order.id));
+    const incoming=new Map(queue.map(order=>[order.id,order]));
     for(const trip of result.trips)for(const stop of trip.stops){
-      if(incoming.has(stop.order_id))await audit(tx,user,'order.assigned',stop.order_id,{to_shift:trip.shift_id});
+      const order=incoming.get(stop.order_id);
+      if(!order)continue;
+      await audit(tx,user,'order.assigned',stop.order_id,{to_shift:trip.shift_id});
+      if(order.load_deferred){
+        const {version}=await one(tx,'SELECT version FROM orders WHERE id=$1',[order.id]);
+        const shift=day.shifts.find(s=>s.id===trip.shift_id);
+        await notifyDriver(tx,user,shift.driver_id,order.id,order.date,version,'assigned');
+      }
     }
   }
   for(const issue of result.unassigned) await tx.query('UPDATE orders SET reason=$1 WHERE id=$2',[issue.reason,issue.order_id]);
@@ -226,7 +264,7 @@ async function editOrder(tx,user,order,data,config,now){
     ",status='pending',reason=NULL,trip_id=NULL,position=NULL,eta=NULL";
   let updated=await one(tx,`UPDATE orders SET ${assignments.join(',')},version=version+1${routeFields}
     WHERE id=$1 RETURNING id,total,version,status`,[order.id,...Object.values(fields)]);
-  if(keepAssignment&&changed.some(key=>scheduleFields.has(key))){
+  if(keepAssignment&&(changed.some(key=>scheduleFields.has(key))||(basketChanged&&order.trip_status==='planned'&&order.approved_load))){
     await refreshShiftPlan(tx,order.shift_id,config,now,true,order.trip_status==='active');
     updated=await one(tx,'SELECT id,total,version,status FROM orders WHERE id=$1',[order.id]);
   }else if(!keepAssignment&&order.trip_id){
@@ -242,7 +280,7 @@ async function editOrder(tx,user,order,data,config,now){
 
 export async function changeOrder(tx,user,id,input,action,config,now){
   const order=await one(tx,`SELECT o.*,o.date::text AS date,o.early_delivery_date::text AS early_delivery_date,
-    t.shift_id,t.status AS trip_status,s.driver_id,v.total_height_mm
+    t.shift_id,t.status AS trip_status,t.approved_load,s.driver_id,v.total_height_mm
     FROM orders o JOIN customers c ON c.id=o.customer_id LEFT JOIN trips t ON t.id=o.trip_id
     LEFT JOIN shifts s ON s.id=t.shift_id LEFT JOIN vehicles v ON v.id=s.vehicle_id
     WHERE o.id=$1 AND c.team_id=$2`,[id,user.team_id]);

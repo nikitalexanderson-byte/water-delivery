@@ -41,7 +41,8 @@ function operationInput(kind,target,form,products,shift) {
 
 function operationPath(kind,id) {
   if (['confirm','settle'].includes(kind)) return '/shifts/'+id+'/'+kind;
-  if (['start','return','sale'].includes(kind)) return '/trips/'+id+'/'+kind;
+  if(kind==='load-request')return '/trips/'+id+'/load-request';
+  if (['start','return','sale','pump-sale'].includes(kind)) return '/trips/'+id+'/'+kind;
   return '/orders/'+id+'/'+kind;
 }
 
@@ -52,30 +53,44 @@ function Quantity({label,name,initial,min=0,max=10000,step=1,value,onChange}) {
 }
 
 function OperationForm({kind,target,shift,trips,config,products,busy,error,close,submit}) {
-  const [extraBrands,setExtraBrands]=useState([]);
+  const [extraBrands,setExtraBrands]=useState(()=>(target.approved_load??[])
+    .filter(item=>item.water>0&&!target.stock_items.some(p=>p.product_id===item.product_id)).map(item=>item.product_id));
+  const [startCounts,setStartCounts]=useState(()=>{
+    const planned=target.stock_items??[];
+    const approved=new Map((target.approved_load??[]).map(item=>[item.product_id,item.water]));
+    return Object.fromEntries([...approved,...planned.map(item=>[item.product_id,approved.get(item.product_id)??
+      (planned.length===1?shift.start_load_default??item.reserved_water:item.reserved_water)])]);
+  });
   const spareOptions=kind==='start'?products.filter(p=>p.active&&!target.stock_items.some(item=>item.product_id===p.id)):[];
   const reserve=spareOptions.filter(p=>extraBrands.includes(p.id)).map(p=>({product_id:p.id,name:p.name,reserved_water:0}));
   const stock = kind==='start'?[...target.stock_items,...reserve]:kind==='settle'?shiftStock(trips):[];
+  const smaller=kind==='start'&&stock.some(p=>Number(startCounts[p.product_id]??0)<p.reserved_water);
+  const review=kind==='start'?target.load_review:null;
   const now = new Intl.DateTimeFormat('ru-RU',{timeZone:config.timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
   const label = kind==='return'?'Зафиксировать возврат':operations[kind];
   const stop = ['arrive','deliver','fail'].includes(kind);
   return <Dialog title={operations[kind]+(stop?' · заказ №'+target.id:'')} close={close}>
     <form onSubmit={e=>{
       e.preventDefault();
-      submit(kind,target,operationInput(kind,target,new FormData(e.currentTarget),stock,shift));
+      const body=operationInput(kind,target,new FormData(e.currentTarget),stock,shift);
+      if(smaller)submit('load-request',target,{water:body.water,items:body.items});
+      else submit(kind,target,body);
     }}>
       <div className="form-body"><div className="form-grid">
         {stop&&<p className="wide sub">{target.address}</p>}
         {kind==='confirm'&&<label className="check wide"><input type="checkbox" name="loader" defaultChecked={shift.has_loader}/>С грузчиком</label>}
         {(kind==='start'||kind==='return')&&<Field label={kind==='start'?'Фактическое время выезда':'Фактическое время возврата'} wide>
           <input type="time" name="time" defaultValue={now}
-            min={minuteText(kind==='start'?shift.start_min:target.actual_start)}
-            max={kind==='start'?minuteText(shift.end_min-1):undefined} required/>
+            min={smaller?undefined:minuteText(kind==='start'?shift.start_min:target.actual_start)}
+            max={kind==='start'&&!smaller?minuteText(shift.end_min-1):undefined} required={!smaller}/>
         </Field>}
         {stock.map(p=><Quantity key={p.product_id}
           label={p.name+(kind==='start'?' · фактически загружено, полные бутыли (по плану '+p.reserved_water+')':' · полные бутыли')}
-          name={'product-'+p.product_id} min={kind==='start'?p.reserved_water:0}/>)}
-        {kind==='start'&&<p className="sub wide">По плану {target.planned_water} бут.{shift.load_limit_bottles!=null&&` Лимит машины ${shift.load_limit_bottles} бут.`} Укажите всё, что фактически загрузили, включая запас.</p>}
+          name={'product-'+p.product_id} value={kind==='start'?startCounts[p.product_id]??0:undefined}
+          onChange={kind==='start'?value=>setStartCounts(counts=>({...counts,[p.product_id]:value})):undefined}/>)}
+        {kind==='start'&&<p className="sub wide">По плану {target.planned_water} бут.{shift.start_load_default!=null&&` Лимит машины ${shift.start_load_default} бут.`} Укажите всё, что фактически загрузили, включая запас.</p>}
+        {smaller&&<p className="notice wide">Воды меньше, чем нужно по плану. Отправьте новое количество оператору на согласование.</p>}
+        {review?.status==='pending'&&<p className="notice wide">Запрошено {review.water} бут. Ожидается согласование оператора.</p>}
         {spareOptions.length>0&&<details className="wide"><summary>Добавить воду в запас</summary>
           {spareOptions.map(p=><label key={p.id} className="check"><input type="checkbox" checked={extraBrands.includes(p.id)}
             onChange={event=>setExtraBrands(ids=>event.target.checked?[...ids,p.id]:ids.filter(id=>id!==p.id))}/>{p.name}</label>)}
@@ -94,7 +109,8 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
         </>}
       </div>{error&&<p className="error" role="alert">{error}</p>}</div>
       <footer className="dialog-footer"><button type="button" onClick={close} disabled={busy}>Закрыть</button>
-        <button className="primary" disabled={busy}>{busy?'Сохраняем…':label}</button></footer>
+        <button className="primary" disabled={busy||(!smaller&&review?.status==='pending')}>
+          {busy?'Сохраняем…':smaller?'Запросить согласование':label}</button></footer>
     </form>
   </Dialog>;
 }
@@ -104,7 +120,7 @@ function saleOptions(trip, products) {
   return products.map(product=>({...product,free:stock.get(product.id)??0})).filter(product=>product.free>0);
 }
 
-function SaleForm({trip,stop,products,shellPrice,busy,error,close,submit}) {
+function SaleForm({trip,stop,products,shellPrice,pumpPrice,busy,error,close,submit}) {
   const freeOptions=saleOptions(trip,products);
   const stockRevision=useRef(trip.stock_revision);
   const [past,setPast]=useState(false);
@@ -115,7 +131,11 @@ function SaleForm({trip,stop,products,shellPrice,busy,error,close,submit}) {
   const [water,setWater]=useState('');
   const [shells,setShells]=useState('0');
   const [price,setPrice]=useState(product?String(product.water_price/100):'');
-  const total=Number(water)*Math.round(Number(price)*100)+Number(shells)*shellPrice;
+  const [pump,setPump]=useState(false);
+  const [pumpUnits,setPumpUnits]=useState('1');
+  const [pumpRubles,setPumpRubles]=useState(pumpPrice==null?'':String(pumpPrice/100));
+  const total=Number(water)*Math.round(Number(price)*100)+Number(shells)*shellPrice+
+    (pump?Number(pumpUnits)*Math.round(Number(pumpRubles)*100):0);
   function chooseProduct(next) {
     setBrand(next?.id);
     setPrice(next?String(next.water_price/100):'');
@@ -130,6 +150,7 @@ function SaleForm({trip,stop,products,shellPrice,busy,error,close,submit}) {
     submit('sale',trip,{...customer,product_id:product.id,water:count('water'),new_shells:count('shells'),
       empty:count('empty'),water_price:Math.round(count('price')*100),payment_method:payment,
       company:payment==='bank'?value('company'):'',paid:value('paid')==='yes',
+      ...(pump?{pump:{quantity:count('pump_quantity'),unit_price:Math.round(count('pump_price')*100)}}:{}),
       ...(past?{past_sale:{revision:stockRevision.current,water_left:count('water_left')}}:{})});
   }
   return <Dialog title={operations.sale} close={close}>
@@ -160,6 +181,13 @@ function SaleForm({trip,stop,products,shellPrice,busy,error,close,submit}) {
         </div>}
         <Quantity label={'Продано новой тары по '+money(shellPrice)+', шт.'} name="shells" max={Number(water)} value={shells} onChange={setShells}/>
         <Quantity label="Принято пустой тары, шт." name="empty" initial={0}/>
+        <label className="check wide"><input type="checkbox" checked={pump}
+          onChange={event=>setPump(event.target.checked)}/>Добавить помпу для воды</label>
+        {pump&&<>
+          <Quantity label="Количество помп, шт." name="pump_quantity" min={1} value={pumpUnits} onChange={setPumpUnits}/>
+          <Quantity label="Цена за помпу, ₽" name="pump_price" min={0.01} max={100000} step={0.01}
+            value={pumpRubles} onChange={setPumpRubles}/>
+        </>}
         <Field label="Способ оплаты"><select value={payment} onChange={event=>setPayment(event.target.value)}>
           <option value="cash">Наличные</option><option value="bank">Безналичный расчёт</option>
         </select></Field>
@@ -174,6 +202,34 @@ function SaleForm({trip,stop,products,shellPrice,busy,error,close,submit}) {
         <button className="primary" disabled={busy||!product}>{busy?'Сохраняем…':'Записать продажу'}</button></footer>
     </form>
   </Dialog>;
+}
+
+function PumpSaleForm({trip,pumpPrice,busy,error,close,submit}) {
+  const [payment,setPayment]=useState('cash');
+  return <Dialog title="Продажа помпы" close={close}><form onSubmit={event=>{
+    event.preventDefault();
+    const form=new FormData(event.currentTarget);
+    submit('pump-sale',trip,{address:String(form.get('address')).trim(),quantity:Number(form.get('quantity')),
+      unit_price:Math.round(Number(form.get('price'))*100),payment_method:payment,
+      company:String(form.get('company')??'').trim(),paid:form.get('paid')==='yes'});
+  }}>
+    <div className="form-body"><fieldset className="form-grid" disabled={busy}>
+      <Field label="Адрес продажи" wide><input name="address" required maxLength={300}/></Field>
+      <Quantity label="Количество помп, шт." name="quantity" min={1} initial={1}/>
+      <Quantity label="Цена за помпу, ₽" name="price" min={0.01} max={100000} step={0.01}
+        initial={pumpPrice==null?undefined:pumpPrice/100}/>
+      <Field label="Способ оплаты"><select value={payment} onChange={event=>setPayment(event.target.value)}>
+        <option value="cash">Наличные</option><option value="bank">Безналичный расчёт</option>
+      </select></Field>
+      {payment==='bank'&&<Field label="Название компании"><input name="company" maxLength={200} required/></Field>}
+      <Field label="Получена ли оплата"><select name="paid" defaultValue="" required>
+        <option value="" disabled>Выберите результат</option>
+        <option value="yes">Оплата подтверждена</option><option value="no">Пока не оплачено</option>
+      </select></Field>
+    </fieldset>{error&&<p className="error" role="alert">{error}</p>}</div>
+    <footer className="dialog-footer"><button type="button" onClick={close} disabled={busy}>Закрыть</button>
+      <button className="primary" disabled={busy}>Записать продажу</button></footer>
+  </form></Dialog>;
 }
 
 function Settlement({report}) {
@@ -240,7 +296,9 @@ export function DriverOperations({action,day,config,send,reload,onClose,onSaved}
       await send(path,body,'POST',pending.current.key);
       await reload();
       pending.current = null;
-      onSaved(kind==='arrive'?'Прибытие отмечено.':kind==='sale'?'Продажа записана. Остатки и оплата учтены в смене.':'Сохранено.');
+      onSaved(kind==='load-request'?'Запрос на изменение загрузки отправлен оператору.':
+        kind==='arrive'?'Прибытие отмечено.':kind==='sale'?'Продажа записана. Остатки и оплата учтены в смене.':
+        kind==='pump-sale'?'Продажа помпы записана в смену.':'Сохранено.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -249,8 +307,11 @@ export function DriverOperations({action,day,config,send,reload,onClose,onSaved}
     }
   }
   if(kind==='sale')return <SaleForm trip={trip??target} stop={stop} products={day.products} shellPrice={config.shell_price}
-    busy={busy} error={error} close={close} submit={run}/>;
-  return <OperationForm kind={kind} target={target} shift={shift} trips={trips} config={config} products={day.products} busy={busy}
+    pumpPrice={day.pump_price} busy={busy} error={error} close={close} submit={run}/>;
+  if(kind==='pump-sale')return <PumpSaleForm trip={trip??target} pumpPrice={day.pump_price} busy={busy} error={error} close={close} submit={run}/>;
+  const operationTrip=kind==='start'?(trip??target):target;
+  return <OperationForm key={operationTrip.load_review?.id+':'+operationTrip.load_review?.status} kind={kind} target={operationTrip}
+    shift={shift} trips={trips} config={config} products={day.products} busy={busy}
     error={error} close={close} submit={run}/>;
 }
 
@@ -296,10 +357,14 @@ export function DriverShift({day,date,config,onOpen,onMap,open}) {
           <button className="primary" onClick={()=>open('start',planned)}>Проверить загрузку и выехать</button>}
         {today&&active&&!activeStops.length&&<button className="primary" onClick={()=>open('return',active)}>Отметить возврат</button>}
         {today&&active&&<button onClick={()=>open('sale',active)}>Продажа на месте</button>}
+        {today&&active&&<button onClick={()=>open('pump-sale',active)}>Продажа помпы</button>}
         {today&&shift.status==='active'&&trips.length>0&&trips.every(t=>t.status==='returned')&&
           <button className="primary" onClick={()=>open('settle',shift)}>Сдать тару и деньги</button>}
         {trips.length>0&&<button onClick={onMap}>Карта рейсов</button>}
       </div>
+      {today&&planned?.load_review?.status==='pending'&&<p className="notice" role="status">Изменение загрузки ждёт согласования оператора.</p>}
+      {today&&planned?.load_review?.status==='approved'&&<p className="notice" role="status">Оператор согласовал загрузку {planned.load_review.water} бут.</p>}
+      {today&&planned?.load_review?.status==='declined'&&<p className="notice" role="status">Оператор отклонил изменение загрузки. Сверьте план рейса.</p>}
       {!trips.length&&shift.status==='confirmed'&&<p className="sub">После назначения куратором рейс появится здесь.</p>}
     </section>
 
@@ -323,6 +388,13 @@ export function DriverShift({day,date,config,onOpen,onMap,open}) {
             <button className="link-button" onClick={()=>onOpen(sale.id)}>Продажа №{sale.id} · {sale.name}</button>
             <p className="sub">{sale.water} бут. · {money(sale.total)} · {sale.paid?'Оплата подтверждена':'Пока не оплачено'}</p>
           </li>)}</ul></section>}
+        {trip.pump_sales?.length>0&&<section aria-label="Продажи помп"><h3>Продажи помп</h3>
+          <ul className="driver-stops">{trip.pump_sales.map(sale=><li key={sale.id}>
+            {sale.address} · {sale.quantity} шт. · {money(sale.amount)} · {sale.paid?'Оплата подтверждена':'Пока не оплачено'}
+          </li>)}</ul></section>}
+        {today&&shift.status==='active'&&trip.status==='returned'&&<div className="actions">
+          <button onClick={()=>open('pump-sale',trip)}>Продажа помпы</button>
+        </div>}
       </section>;
     })}
     {report&&<Settlement report={report}/>}

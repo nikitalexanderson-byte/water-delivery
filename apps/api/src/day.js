@@ -2,6 +2,7 @@ import {rows,one} from './db.js';
 import {calendar} from './config.js';
 import {catalog} from './products.js';
 import {tripStock} from './stock-items.js';
+import {maxTripWater,ordersOutsideLoad} from './routing.js';
 
 function grouped(entries,key){
   const groups=new Map();
@@ -53,9 +54,11 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
     [orders.map(o=>o.id)]):[];
   const byOrder=grouped(lines,'order_id');
   const byTrip=grouped(await tripStock(tx,trips.map(t=>t.id)),'trip_id');
+  const pumps=trips.length?grouped(await rows(tx,'SELECT * FROM pump_sales WHERE trip_id=ANY($1::int[]) ORDER BY id',
+    [trips.map(t=>t.id)]),'trip_id'):new Map();
   const products=await catalog(tx,{activeOnly:user.role!=='manager',teamId:user.team_id});
   const {today,minute}=calendar(config,now);
-  const smartRouting=!own&&await one(tx,'SELECT smart_routing_enabled FROM teams WHERE id=$1',[user.team_id]);
+  const team=await one(tx,'SELECT smart_routing_enabled,pump_price FROM teams WHERE id=$1',[user.team_id]);
   const earlyOrders=!own&&date===today?await rows(tx,`SELECT o.id,o.name,o.address,o.date::text,o.version,
     COALESCE(o.early_window_start,o.window_start) AS window_start,COALESCE(o.early_window_end,o.window_end) AS window_end,
     o.water FROM orders o JOIN customers c ON c.id=o.customer_id
@@ -64,9 +67,14 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
     ORDER BY o.date,window_end,o.id`,[today,minute,user.team_id]):[];
   const updates=own&&published?await rows(tx,`SELECT order_id,version,updated_at,kind FROM driver_order_updates
     WHERE driver_id=$1 AND team_id=$2 AND date=$3 ORDER BY updated_at DESC,order_id`,[own,user.team_id,date]):[];
-  return {shifts:shifts.map(s=>({...s,published})),orders:orders.map(o=>({...o,items:byOrder.get(o.id)??[]})),
-    trips:trips.map(t=>({...t,stock_items:byTrip.get(t.id)??[]})),reports,customers,products,early_orders:earlyOrders,
-    order_updates:updates,smart_routing_enabled:Boolean(smartRouting?.smart_routing_enabled)};
+  const orderRows=orders.map(o=>({...o,items:byOrder.get(o.id)??[]}));
+  return {shifts:shifts.map(s=>({...s,published,start_load_default:s.load_limit_bottles??(maxTripWater(s)===130?130:null)})),orders:orderRows,
+    trips:trips.map(t=>({...t,stock_items:byTrip.get(t.id)??[],pump_sales:pumps.get(t.id)??[],
+      ...(t.load_review?.status==='pending'&&!own?{load_review:{...t.load_review,
+        deferred:ordersOutsideLoad(orderRows.filter(o=>o.trip_id===t.id&&o.status==='assigned'),t.load_review.items)
+          .map(({id,version,water,address,window_start,window_end})=>({id,version,water,address,window_start,window_end})),
+      }}:{})})),reports,customers,products,early_orders:earlyOrders,
+    order_updates:updates,smart_routing_enabled:!own&&Boolean(team?.smart_routing_enabled),pump_price:team?.pump_price??null};
 }
 
 export async function audit(tx,user,event,id,details={}){

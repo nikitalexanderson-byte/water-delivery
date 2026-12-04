@@ -1037,3 +1037,82 @@ test('Оператор сверяет полные бутыли и тару ре
       [{amount:1120000,confirmed:true}]);
   }finally{now=initial;}
 });
+
+test('Согласование загрузки возвращает лишний заказ в очередь и ждёт подтверждения дежурной смены',async()=>{
+  const initial=now;
+  now=new Date(localTime('08:00').getTime()+91*86400000);
+  const {today:date}=calendar(config,now);
+  try{
+    const {vehicles}=await success(http('GET','/resources','operator'));
+    const shift=await post('operator','/shifts',{date,driver_id:accounts.driver1.user.id,vehicle_id:vehicles[0].id,
+      start_min:480,end_min:1200});
+    await post('driver1','/shifts/'+shift.id+'/confirm',{});
+    const first=await post('operator','/orders',{...details(date),water:100,window_start:480,window_end:590});
+    const excess=await post('operator','/orders',{...details(date),water:30,window_start:480,window_end:635});
+    const second=await post('operator','/orders',{...details(date),water:100,window_start:805,window_end:1050});
+    for (const order of [first,excess,second]){
+      assert.equal((await post('operator','/plan',{date,order_id:order.id,shift_id:shift.id})).assigned,1);
+    }
+    const snapshot=()=>day('operator',date);
+    const [trip,next]=(await snapshot()).trips;
+    assert.deepEqual([trip.planned_water,next.planned_water],[130,100]);
+    const input={water:100,items:[{product_id:trip.stock_items[0].product_id,water:100}]};
+    await post('driver1','/trips/'+trip.id+'/load-request',input);
+    const start='/trips/'+trip.id+'/start';
+    assert.equal((await http('POST',start,'driver1',{...input,actual_start:480},randomUUID())).status,409);
+    const review=(await snapshot()).trips[0].load_review;
+    assert.deepEqual(review.deferred.map(o=>o.id),[excess.id]);
+    const decision={id:review.id,approve:true,deferred:review.deferred.map(({id,version})=>({id,version}))};
+    assert.equal((await http('POST','/trips/'+trip.id+'/load-decision','driver1',decision,randomUUID())).status,403);
+    assert.deepEqual(await post('operator','/trips/'+trip.id+'/load-decision',decision),{deferred:1});
+
+    const updated=await snapshot();
+    assert.deepEqual(updated.trips.map(t=>t.planned_water),[100,100]);
+    assert.equal(updated.orders.find(o=>o.id===excess.id).status,'pending');
+    const suggestions=()=>success(http('GET','/plan-suggestions?date='+date,'operator'));
+    assert.ok((await suggestions()).unassigned.some(o=>o.order_id===excess.id));
+    const duty=await post('operator','/shifts',{date,driver_id:accounts.driver2.user.id,vehicle_id:vehicles[1].id,
+      start_min:480,end_min:1100});
+    assert.ok((await suggestions()).unassigned.some(o=>o.order_id===excess.id));
+    await post('driver2','/shifts/'+duty.id+'/confirm',{});
+    const option=(await suggestions()).suggestions.find(o=>o.order_id===excess.id);
+    assert.equal(option.shift_id,duty.id);
+    assert.equal((await snapshot()).orders.find(o=>o.id===excess.id).status,'pending');
+    await post('operator','/plan',{date,order_id:excess.id,shift_id:duty.id,version:option.version,suggested_trip:option.trip_number});
+    assert.equal((await snapshot()).orders.find(o=>o.id===excess.id).shift_id,duty.id);
+    await post('driver1',start,{...input,actual_start:480});
+    assert.equal((await day('driver1',date)).trips[0].water_left,100);
+  }finally{now=initial;}
+});
+
+test('Продажа помпы входит в оплату смены и не создаёт движение воды и тары',async()=>{
+  const initial=now;
+  now=new Date(localTime('08:00').getTime()+92*86400000);
+  const {today:date}=calendar(config,now);
+  try{
+    const {vehicles}=await success(http('GET','/resources','operator'));
+    const shift=await post('operator','/shifts',{date,driver_id:accounts.driver1.user.id,vehicle_id:vehicles[0].id,
+      start_min:480,end_min:1200});
+    await post('driver1','/shifts/'+shift.id+'/confirm',{});
+    const order=await post('operator','/orders',{...details(date),new_shells:0});
+    await post('operator','/plan',{date,order_id:order.id,shift_id:shift.id});
+    const [trip]=(await day('driver1',date)).trips;
+    await post('driver1','/trips/'+trip.id+'/start',{actual_start:480,water:3});
+    const path='/trips/'+trip.id+'/pump-sale';
+    const sale={address:'Учебный адрес продажи',quantity:1,unit_price:60000,payment_method:'cash',paid:true};
+    const key=randomUUID();
+    assert.equal((await http('POST',path,'driver2',sale,key)).status,404);
+    assert.deepEqual(await post('driver1',path,sale,key),await post('driver1',path,sale,key));
+    const after=await day('driver1',date);
+    assert.deepEqual([after.trips[0].water_left,after.trips[0].empty_collected,after.trips[0].pump_sales.length],[3,0,1]);
+    const delivery=after.orders.find(o=>o.id===order.id);
+    await post('driver1','/orders/'+order.id+'/deliver',{version:delivery.version,empty:0,paid:true});
+    await post('driver1','/trips/'+trip.id+'/return',{actual_return:710});
+    const settlement=await post('driver1','/shifts/'+shift.id+'/settle',{water:0,empty:0,
+      cash:Number(delivery.total)+60000,bank:0,loader_minutes:0});
+    assert.equal(settlement.matched,true);
+    assert.equal(settlement.delivered_water,3);
+    assert.equal(settlement.delivered_stops,1);
+    assert.equal((await http('POST',path,'driver1',sale,randomUUID())).status,409);
+  }finally{now=initial;}
+});

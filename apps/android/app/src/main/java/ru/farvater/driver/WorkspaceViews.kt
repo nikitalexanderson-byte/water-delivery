@@ -144,8 +144,28 @@ internal fun ShiftView(
         if (depot.lat != null && depot.lon != null) CardBlock { NavigateTo(depot.label, depot.lat, depot.lon) }
     }
     if (shift != null) {
+        when (trip?.loadReviewStatus) {
+            "pending" -> CardBlock { Muted("Изменение загрузки ждёт согласования оператора.") }
+            "approved" -> CardBlock { Muted("Оператор согласовал загрузку ${trip.reviewedWater} бут.") }
+            "declined" -> CardBlock { Muted("Оператор отклонил изменение загрузки. Сверьте план рейса.") }
+        }
         if (trip?.status == "active")
             NewSaleAction(day, trip, locked) { run(ShiftFocus("new_sale", trip.id)) }
+        if (shift.status == "active") {
+            day.trips.filter { it.status == "active" || it.status == "returned" }.forEach { pumpTrip ->
+                CardBlock {
+                    OutlinedButton(onClick = { run(ShiftFocus("pump-sale", pumpTrip.id)) }, enabled = !locked,
+                        modifier = Modifier.fillMaxWidth()) { Text("Продажа помпы · рейс ${pumpTrip.number}") }
+                }
+            }
+        }
+        day.trips.flatMap { it.pumpSales }.takeIf { it.isNotEmpty() }?.let { sales -> CardBlock {
+            Heading("Продажи помп")
+            sales.forEach { sale ->
+                PairLine(sale.address, "${sale.quantity} шт. · ${money(sale.amount)}")
+                Muted(if (sale.paid) "Оплата подтверждена" else "Пока не оплачено")
+            }
+        } }
         val office = day.stops.filter { !it.onSite }
         if (office.isNotEmpty())
             CardBlock {

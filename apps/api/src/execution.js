@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {one,rows} from './db.js';
 import {ensure} from './auth.js';
 import {audit,stock} from './day.js';
@@ -34,6 +35,7 @@ export async function startTrip(tx,user,id,input,config,now){
   const shift=await ownShift(tx,user,trip.shift_id);
   ensure(shift.date===calendar(config,now).today,'Рейс доступен для выезда в день смены');
   ensure(['confirmed','active'].includes(shift.status)&&trip.status==='planned','Рейс уже начат или смена не подтверждена');
+  ensure(trip.load_review?.status!=='pending','Оператор ещё не согласовал изменение загрузки');
   const previous=await one(tx,'SELECT status,actual_return FROM trips WHERE shift_id=$1 AND number<$2 ORDER BY number DESC LIMIT 1',
     [shift.id,trip.number]);
   ensure(!previous || (previous.status==='returned' && input.actual_start>=previous.actual_return),'Сначала завершите предыдущий рейс');
@@ -51,6 +53,23 @@ export async function startTrip(tx,user,id,input,config,now){
   await recordItems(tx,load.id,counts,1);
   await audit(tx,user,'trip.started',id,input);
   return shift.id;
+}
+
+export async function requestTripLoad(tx,user,id,input,config,now){
+  const trip=await ownTrip(tx,user,id);
+  const shift=await ownShift(tx,user,trip.shift_id);
+  ensure(shift.date===calendar(config,now).today&&trip.status==='planned'&&
+    ['confirmed','active'].includes(shift.status),'Загрузку можно согласовать до выезда на рейс сегодня');
+  const limit=maxTripWater(shift);
+  ensure(input.water<=limit,`Загрузка превышает лимит автомобиля. Максимум ${limit} бут.`);
+  const required=await tripStock(tx,[id]);
+  const {counts}=await countedItems(tx,input,required,false,user.team_id);
+  ensure(required.some(row=>(counts.get(row.product_id)??0)<row.reserved_water),
+    'Загрузки достаточно для текущих заказов. Можно начать рейс');
+  const review={id:randomUUID(),status:'pending',items:input.items,water:input.water};
+  await tx.query('UPDATE trips SET load_review=$2 WHERE id=$1',[id,JSON.stringify(review)]);
+  await audit(tx,user,'trip.load_requested',id,review);
+  return {ok:true};
 }
 
 export async function correctTripStock(tx,user,id,input){
@@ -135,6 +154,18 @@ export async function returnTrip(tx,user,id,input){
   await audit(tx,user,'trip.returned',id,input);
   return trip.shift_id;
 }
+export async function sellPump(tx,user,id,input,orderId=null){
+  const trip=await ownTrip(tx,user,id);
+  const shift=await ownShift(tx,user,trip.shift_id);
+  ensure(shift.status==='active'&&['active','returned'].includes(trip.status),
+    'Продажу помпы можно записать после выезда и до сдачи смены');
+  const sale=await one(tx,`INSERT INTO pump_sales(trip_id,address,quantity,unit_price,payment_method,company,paid,order_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+    [id,input.address,input.quantity,input.unit_price,input.payment_method,input.company,input.paid,orderId]);
+  await audit(tx,user,'pump.sold',sale.id,{trip_id:id,quantity:input.quantity,unit_price:input.unit_price});
+  return sale;
+}
+
 export async function settle(tx,user,id,input,config){
   const shift=await ownShift(tx,user,id);
   ensure(shift.status==='active','Для сдачи нужна активная смена');
@@ -143,11 +174,17 @@ export async function settle(tx,user,id,input,config){
   const goods=await one(tx,`SELECT sum(i.full_delta)::int AS water,sum(i.empty_delta)::int AS empty,
     sum(CASE WHEN kind='delivery' THEN -full_delta ELSE 0 END)::int AS delivered_water,
     sum(sold_shells)::int AS sold_shells FROM inventory i JOIN trips t ON t.id=i.trip_id WHERE t.shift_id=$1`,[id]);
-  const sales=await one(tx,`SELECT count(DISTINCT CASE WHEN o.origin='on_site' THEN COALESCE(o.source_order_id,o.id) ELSE o.id END)::int AS delivered_stops,COALESCE(sum(r.earnings),0) AS earnings,
+  const sales=await one(tx,`WITH payments AS (
+    SELECT CASE WHEN o.origin='on_site' THEN COALESCE(o.source_order_id,o.id) ELSE o.id END AS stop,
+      r.amount,r.method,r.confirmed,r.earnings
+    FROM receipts r JOIN orders o ON o.id=r.order_id JOIN trips t ON t.id=o.trip_id WHERE t.shift_id=$1
+    UNION ALL
+    SELECT NULL,p.amount,p.payment_method,p.paid,0
+    FROM pump_sales p JOIN trips t ON t.id=p.trip_id WHERE t.shift_id=$1
+  ) SELECT count(DISTINCT stop)::int AS delivered_stops,COALESCE(sum(earnings),0) AS earnings,
     COALESCE(sum(amount) FILTER(WHERE confirmed AND method='cash'),0) AS cash,
     COALESCE(sum(amount) FILTER(WHERE confirmed AND method='bank'),0) AS bank,
-    COALESCE(sum(amount) FILTER(WHERE NOT confirmed),0) AS unpaid FROM receipts r JOIN orders o ON r.order_id=o.id
-    JOIN trips t ON o.trip_id=t.id WHERE t.shift_id=$1`,[id]);
+    COALESCE(sum(amount) FILTER(WHERE NOT confirmed),0) AS unpaid FROM payments`,[id]);
   const expected={water:goods.water,empty:goods.empty,cash:Number(sales.cash),bank:Number(sales.bank)};
   const stockItems=await reconcileStock(tx,id,input,user.team_id);
   const {loader_minutes,water,empty,cash,bank}=input;

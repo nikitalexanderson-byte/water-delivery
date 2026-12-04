@@ -1,7 +1,7 @@
 import {one} from './db.js';
 import {ensure} from './auth.js';
 import {audit,stock} from './day.js';
-import {correctTripStock,deliver} from './execution.js';
+import {correctTripStock,deliver,sellPump} from './execution.js';
 import {tripStock} from './stock-items.js';
 import {orderLines,saveLines} from './products.js';
 
@@ -71,6 +71,8 @@ export async function onSiteSale(tx,user,id,input,config){
       input.payment_method,input.company]);
   await saveLines(tx,sale.id,basket.lines);
   await deliver(tx,user,sale.id,{version:sale.version,empty:input.empty,paid:input.paid});
+  if(input.pump)await sellPump(tx,user,id,{...input.pump,address:input.new_customer?.address??point.address,
+    payment_method:input.payment_method,company:input.company,paid:input.paid},sale.id);
   await audit(tx,user,'order.on_site',sale.id,{source_order_id:point?.id??null,
     ...(input.past_sale?{recorded_after_handover:true}:{}),
   });
