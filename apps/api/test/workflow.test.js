@@ -1150,3 +1150,48 @@ test('Итог визита объединяет заказ и допродаж�
     assert.ok(current.orders.filter(o=>o.mall_floor!=null).every(o=>o.phone===''));
   }finally{now=initial;}
 });
+
+test('Подтверждение фактической выдачи сохраняет план, резерв других заказов, остаток и оплату',async()=>{
+  const initial=now;
+  now=new Date(localTime('08:00').getTime()+95*86400000);
+  const {today:date}=calendar(config,now);
+  try{
+    const {vehicles}=await success(http('GET','/resources','operator'));
+    const first=(await day('driver1',date)).products[0];
+    const second=await post('manager','/products',{name:'Бренд фактической выдачи',water_price:22000});
+    const shift=await post('operator','/shifts',{date,driver_id:accounts.driver1.user.id,vehicle_id:vehicles[0].id,
+      start_min:480,end_min:1200});
+    await post('driver1','/shifts/'+shift.id+'/confirm',{});
+    const item=(product,water)=>({product_id:product.id,water});
+    const order=await post('operator','/orders',{...details(date),new_shells:2,
+      items:[{...item(first,5),water_price:13750},item(second,2)]});
+    const next=await post('operator','/orders',{...details(date),new_shells:0,items:[item(first,4)]});
+    for(const entry of [order,next])await post('operator','/plan',{date,order_id:entry.id,shift_id:shift.id});
+    const [trip]=(await day('driver1',date)).trips;
+    await post('driver1','/trips/'+trip.id+'/start',{actual_start:480,water:13,items:[item(first,10),item(second,3)]});
+    const before=(await day('driver1',date)).orders.find(entry=>entry.id===order.id);
+    const path='/orders/'+order.id+'/deliver';
+    const input={version:before.version,new_shells:1,empty:3,paid:true,items:[item(first,6),item(second,0)]};
+    assert.equal((await http('POST',path,'driver1',{...input,items:[item(first,7),item(second,0)]},randomUUID())).status,409);
+    assert.equal((await http('POST',path,'driver1',{...input,items:[item(first,6)]},randomUUID())).status,400);
+    assert.equal((await http('POST',path,'driver1',{...input,items:[item(first,0),item(second,0)]},randomUUID())).status,400);
+    const key=randomUUID();
+    assert.deepEqual(await post('driver1',path,input,key),await post('driver1',path,input,key));
+    const after=await day('operator',date);
+    const delivered=after.orders.find(entry=>entry.id===order.id);
+    assert.equal(delivered.status,'delivered');
+    assert.deepEqual(delivered.items.map(({product_id,water,water_price})=>({product_id,water,water_price})),
+      [{...item(first,6),water_price:13750}]);
+    assert.deepEqual([delivered.water,delivered.new_shells,Number(delivered.total)],[6,1,6*13750+config.shellPrice]);
+    assert.deepEqual([delivered.delivery_plan.water,delivered.delivery_plan.new_shells,delivered.delivery_plan.total],
+      [7,2,before.total]);
+    assert.deepEqual([after.trips[0].water_left,after.trips[0].empty_collected,after.trips[0].planned_water],[7,3,11]);
+    assert.deepEqual(after.trips[0].stock_items.map(row=>[row.product_id,row.planned_water,row.water_left,row.reserved_water]),
+      [[first.id,9,4,4],[second.id,2,3,0]]);
+    const receipts=await execute('SELECT amount,confirmed FROM receipts WHERE order_id=$1',[order.id]);
+    assert.deepEqual(receipts,[{amount:delivered.total,confirmed:true}]);
+    const legacy=after.orders.find(entry=>entry.id===next.id);
+    await post('driver1','/orders/'+next.id+'/deliver',{version:legacy.version,empty:0,paid:true});
+    assert.equal((await day('operator',date)).orders.find(entry=>entry.id===next.id).delivery_plan,null);
+  }finally{now=initial;}
+});

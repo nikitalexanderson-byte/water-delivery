@@ -29,7 +29,8 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
     AND a.team_id=$3 AND v.team_id=$3 ORDER BY s.id`,scope);
   const visible=!own||published;
   const trips=visible?await rows(tx,`SELECT t.*,
-    COALESCE((SELECT sum(water) FROM orders WHERE trip_id=t.id AND origin='office'),0)::int AS planned_water,
+    COALESCE((SELECT sum(COALESCE((delivery_plan->>'water')::int,water)) FROM orders
+      WHERE trip_id=t.id AND origin='office'),0)::int AS planned_water,
     i.water AS water_left,i.empty AS empty_collected,i.revision AS stock_revision
     FROM trips t JOIN shifts s ON s.id=t.shift_id JOIN accounts a ON a.id=s.driver_id
     CROSS JOIN LATERAL (

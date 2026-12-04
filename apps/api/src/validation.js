@@ -66,7 +66,8 @@ export const loadDecision=z.object({id:z.uuid(),approve:z.boolean(),
   deferred:z.array(z.object({id,version:id}))});
 export const stockCorrection=z.object({revision:id,items:z.array(counted).min(1),empty:count,
   reason:z.string().trim().min(1).max(500)});
-export const complete=z.object({version:id,empty:count,paid:z.boolean()});
+export const complete=z.object({version:id,empty:count,paid:z.boolean(),
+  items:z.array(counted).min(1).max(500).optional(),new_shells:count.optional()});
 export const failure=version.extend({reason:z.string().trim().min(1).max(500)});
 const pump=z.object({quantity:count.min(1),unit_price:price.min(1)});
 export const pumpPrice=z.object({unit_price:price.min(1).nullable()});

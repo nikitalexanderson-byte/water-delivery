@@ -115,6 +115,20 @@ test('загрузка по согласованию, прошлая прода�
     await expect(page.getByText(/свободно 20 бут/)).toBeVisible();
     await page.getByRole('button',{name:'Уточнить остаток на борту'}).click();
     await expect(correction.getByLabel('Пустая тара на борту, шт.')).toHaveValue('70');
+
+    await worker.getByRole('button',{name:'Подтвердить доставку',exact:true}).click();
+    const delivery=worker.getByRole('dialog',{name:/Подтвердить доставку · заказ/});
+    const actual=delivery.getByLabel(/Фактически выдано/);
+    await expect(actual).toHaveValue('10');
+    await actual.fill('7');
+    await expect(delivery.getByLabel(/Оплата/)).toHaveAccessibleName(/945/);
+    await delivery.getByLabel('Принято пустой тары, шт.').fill('2');
+    await delivery.getByLabel(/Оплата/).selectOption('yes');
+    await delivery.getByRole('button',{name:'Подтвердить доставку',exact:true}).click();
+    await expect(delivery).toBeHidden();
+    const completed=await (await request.get('/api/day?date='+today,{headers:driverHeaders})).json();
+    expect(completed.orders.find(item=>item.id===order.id)).toMatchObject({status:'delivered',water:7,delivery_plan:{water:10}});
+    expect(completed.trips[0]).toMatchObject({water_left:23,empty_collected:72,planned_water:10});
   }finally{await desk.close();}
 });
 

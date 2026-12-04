@@ -167,6 +167,12 @@ internal fun OperationDialog(
     val shift = day?.shift ?: return
     val trip = day.trips.find { it.id == id }
     val stop = day.stops.find { it.id == id }
+    if (kind == "deliver") {
+        if (stop != null) DeliveryDialog(stop, onDismiss, enabled, serverError) {
+            submit("orders/$id/deliver", it, "Доставка подтверждена")
+        }
+        return
+    }
     val loading = kind == "start"
     val stock = if (loading) trip?.stock.orEmpty() else day.trips.flatMap { it.stock }
     val brands = brandCounts(day.products, stock, loading)
@@ -190,14 +196,12 @@ internal fun OperationDialog(
     var cash by rememberSaveable { mutableStateOf("") }
     var bank by rememberSaveable { mutableStateOf("") }
     var loader by rememberSaveable { mutableStateOf(if (shift.loader) "" else "0") }
-    var paid by rememberSaveable { mutableStateOf<String?>(null) }
     var reason by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf("") }
     val title =
         when (kind) {
             "start" -> "Загрузка и выезд"
             "return" -> "Возврат на базу"
-            "deliver" -> "Подтверждение доставки"
             "fail" -> "Проблема с доставкой"
             else -> "Сдача смены"
         }
@@ -205,7 +209,6 @@ internal fun OperationDialog(
         when (kind) {
             "start" -> if (smaller) "Запросить согласование" else "Начать рейс"
             "return" -> "Зафиксировать возврат"
-            "deliver" -> "Подтвердить доставку"
             "fail" -> "Сообщить оператору"
             else -> "Сдать тару и деньги"
         }
@@ -252,22 +255,6 @@ internal fun OperationDialog(
                                 "trips/$id/return",
                                 json("actual_return" to minutes),
                                 "Возврат сохранён",
-                            )
-                    }
-                "deliver" ->
-                    when {
-                        stop == null -> error = "Обновите маршрут"
-                        empties == null -> error = "Введите количество пустых бутылей, включая 0"
-                        paid == null -> error = "Отметьте, получена ли оплата"
-                        else ->
-                            submit(
-                                "orders/$id/deliver",
-                                json(
-                                    "version" to stop.version,
-                                    "empty" to empties,
-                                    "paid" to (paid == "paid"),
-                                ),
-                                "Доставка подтверждена",
                             )
                     }
                 "fail" ->
@@ -407,29 +394,6 @@ internal fun OperationDialog(
                     trip?.startedAt?.let { PairLine("Время выезда", clock(it)) }
                     TimeField("Прибытие на производство", time) { time = it }
                 }
-            "deliver" -> {
-                CardBlock {
-                    Heading(stop?.name.orEmpty())
-                    Muted(stop?.address.orEmpty())
-                    stop?.items?.forEach { PairLine(it.name, "${it.water} бут.") }
-                    if ((stop?.shells ?: 0) > 0)
-                        PairLine("Продано новой тары", "${stop?.shells} шт.")
-                    Input("Принято пустой тары", empty, { empty = it }, suffix = "шт.")
-                }
-                CardBlock {
-                    Heading("Оплата")
-                    PairLine(
-                        if (stop?.bank == true) "Безналичные" else "Наличные",
-                        money(stop?.total ?: 0L),
-                    )
-                    Choices(
-                        listOf("paid" to "Оплата подтверждена", "unpaid" to "Пока не оплачено"),
-                        paid,
-                    ) {
-                        paid = it
-                    }
-                }
-            }
             "fail" ->
                 CardBlock {
                     Heading(stop?.name.orEmpty())

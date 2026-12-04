@@ -354,7 +354,9 @@ internal fun PointView(
     }
     if (error.isNotBlank()) Feedback(error, true)
     CardBlock {
-        Heading("К выдаче")
+        Heading(if (stop.status == "delivered") "Выдано" else "К выдаче")
+        if (stop.deliveryPlan.isNotEmpty())
+            PairLine("По заказу", stop.deliveryPlan.joinToString { "${it.name} · ${it.water} бут." })
         stop.items.forEach { PairLine(it.name, "${it.water} бут. × ${money(it.price)}") }
         if (stop.items.isEmpty()) PairLine("Вода", "${stop.water} бут.")
         if (stop.shells > 0) PairLine("Новая тара", "${stop.shells} шт.")

@@ -6,6 +6,7 @@ import {calendar} from './config.js';
 import {queueSheetExport} from './sheets.js';
 import {tripStock,countedItems,recordItems,reconcileStock} from './stock-items.js';
 import {maxTripWater} from './routing.js';
+import {saveLines} from './products.js';
 
 async function ownShift(tx,user,id){
   const shift=await one(tx,`SELECT s.*,s.date::text AS date,v.capacity_kg,v.extra_kg,v.load_limit_bottles FROM shifts s
@@ -122,12 +123,38 @@ export async function arrive(tx,user,id,{version},now){
 export async function deliver(tx,user,id,input){
   const order=await assignedOrder(tx,user,id,input.version);
   ensure(order.status==='assigned' && order.trip_status==='active','Подтвердить доставку можно только в активном рейсе');
+  const planned=await rows(tx,'SELECT product_id,name,water,water_price FROM order_items WHERE order_id=$1 ORDER BY product_id',[id]);
+  ensure(planned.length>0,'В заказе отсутствует состав воды');
+  const counts=new Map((input.items??planned).map(item=>[item.product_id,item.water]));
+  ensure(counts.size===planned.length&&counts.size===(input.items??planned).length&&
+    planned.every(item=>counts.has(item.product_id)),'Укажите фактическое количество по каждому бренду из заказа',400);
+  const goods=planned.map(item=>({...item,water:counts.get(item.product_id)}));
+  const water=goods.reduce((sum,item)=>sum+item.water,0);
+  const shells=input.new_shells??order.new_shells;
+  ensure(water>0&&water<=10000,'Укажите от 1 до 10 000 выданных бутылей. Если клиент отказался, отметьте проблему с доставкой',400);
+  ensure(shells<=water,'Новой тары больше, чем выдано воды',400);
   const balance=await stock(tx,order.trip_id);
-  ensure(balance.water>=order.water,'Недостаточно воды на борту');
-  const goods=await rows(tx,'SELECT product_id,name,water FROM order_items WHERE order_id=$1',[id]);
-  const onboard=new Map((await tripStock(tx,[order.trip_id])).map(p=>[p.product_id,p.water_left]));
-  ensure(goods.length>0,'В заказе отсутствует состав воды');
-  for(const item of goods) ensure((onboard.get(item.product_id)??0)>=item.water,'Недостаточно воды на борту: '+item.name);
+  ensure(balance.water>=water,'Недостаточно воды на борту');
+  const onboard=new Map((await tripStock(tx,[order.trip_id])).map(item=>[item.product_id,item]));
+  for(const [index,item] of goods.entries()){
+    const stockItem=onboard.get(item.product_id);
+    const left=stockItem?.water_left??0;
+    ensure(item.water===0||left>=item.water,'Недостаточно воды на борту: '+item.name);
+    const free=Math.max(0,left-(stockItem?.reserved_water??0));
+    ensure(item.water<=planned[index].water+free,'Дополнительная вода зарезервирована для других заказов: '+item.name);
+  }
+  const changed=shells!==order.new_shells||goods.some((item,index)=>item.water!==planned[index].water);
+  let total=order.total;
+  if(changed){
+    const actual=goods.filter(item=>item.water>0);
+    const subtotal=actual.reduce((sum,item)=>sum+item.water*item.water_price,0);
+    const plan={items:planned,water:order.water,new_shells:order.new_shells,total:order.total};
+    const updated=await one(tx,`UPDATE orders SET water=$2,new_shells=$3,water_price=$4,water_subtotal=$5,delivery_plan=$6
+      WHERE id=$1 RETURNING total`,[id,water,shells,actual[0].water_price,subtotal,JSON.stringify(plan)]);
+    total=updated.total;
+    await tx.query('DELETE FROM order_items WHERE order_id=$1',[id]);
+    await saveLines(tx,id,actual);
+  }
   const rate=await one(tx,'SELECT * FROM rates WHERE category=$1 AND has_loader=$2',[order.category,order.has_loader]);
   ensure(rate,'Не настроена ставка экспедитора');
   const visit=order.origin==='on_site'?(order.source_order_id??order.id):order.id;
@@ -135,11 +162,11 @@ export async function deliver(tx,user,id,input){
     WHERE o.id=$1 OR (o.origin='on_site' AND o.source_order_id=$1) LIMIT 1`,[visit]);
   const stopFee=previous?0:rate.per_stop;
   const movement=await one(tx,`INSERT INTO inventory(trip_id,order_id,kind,full_delta,empty_delta,sold_shells)
-    VALUES($1,$2,'delivery',$3,$4,$5) RETURNING id`,[order.trip_id,id,-order.water,input.empty,order.new_shells]);
+    VALUES($1,$2,'delivery',$3,$4,$5) RETURNING id`,[order.trip_id,id,-water,input.empty,shells]);
   await recordItems(tx,movement.id,goods.map(p=>[p.product_id,p.water]),-1);
   await tx.query(`INSERT INTO receipts(order_id,amount,method,confirmed,earnings,per_stop,per_bottle)
-    VALUES($1,$2,$3,$4,$5,$6,$7)`,[id,order.total,order.payment_method,input.paid,
-    stopFee+rate.per_bottle*order.water,stopFee,rate.per_bottle]);
+    VALUES($1,$2,$3,$4,$5,$6,$7)`,[id,total,order.payment_method,input.paid,
+    stopFee+rate.per_bottle*water,stopFee,rate.per_bottle]);
   await tx.query("UPDATE orders SET status='delivered',paid=$1,version=version+1 WHERE id=$2",[input.paid,id]);
   await audit(tx,user,'order.delivered',id,input);
   return {ok:true};

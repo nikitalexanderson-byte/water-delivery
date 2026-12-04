@@ -8,7 +8,12 @@ export async function tripStock(tx,tripIds){
   return rows(tx,`WITH movements AS (
     SELECT o.trip_id,i.product_id,i.water AS planned,
       CASE WHEN o.status='assigned' THEN i.water ELSE 0 END AS reserved,0 AS on_board
-    FROM order_items i JOIN orders o ON o.id=i.order_id WHERE o.trip_id=ANY($1::int[]) AND o.origin='office'
+    FROM order_items i JOIN orders o ON o.id=i.order_id
+    WHERE o.trip_id=ANY($1::int[]) AND o.origin='office' AND o.delivery_plan IS NULL
+    UNION ALL
+    SELECT o.trip_id,i.product_id,i.water,0,0 FROM orders o
+    CROSS JOIN LATERAL jsonb_to_recordset(o.delivery_plan->'items') AS i(product_id int,water int)
+    WHERE o.trip_id=ANY($1::int[]) AND o.origin='office' AND o.delivery_plan IS NOT NULL
     UNION ALL
     SELECT e.trip_id,i.product_id,0,0,i.full_delta FROM inventory_items i JOIN inventory e ON e.id=i.inventory_id
     WHERE e.trip_id=ANY($1::int[])

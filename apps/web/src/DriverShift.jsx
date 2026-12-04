@@ -32,7 +32,7 @@ function operationInput(kind,target,form,products,shift) {
     case 'confirm': return {has_loader:form.has('loader')};
     case 'start': return {actual_start:toMinutes(form.get('time')),items,water};
     case 'arrive': return {version:target.version};
-    case 'deliver': return {version:target.version,empty:count('empty'),paid:form.get('paid')==='yes'};
+    case 'deliver': return {version:target.version,items,new_shells:count('new_shells'),empty:count('empty'),paid:form.get('paid')==='yes'};
     case 'fail': return {version:target.version,reason:String(form.get('reason')).trim()};
     case 'return': return {actual_return:toMinutes(form.get('time'))};
     case 'settle': return {items,water,empty:count('empty'),cash:Math.round(count('cash')*100),
@@ -62,6 +62,14 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
     return Object.fromEntries([...approved,...planned.map(item=>[item.product_id,approved.get(item.product_id)??
       (planned.length===1?shift.start_load_default??item.reserved_water:item.reserved_water)])]);
   });
+  const deliveryItems=kind==='deliver'?target.items??[]:[];
+  const [deliveryCounts,setDeliveryCounts]=useState(()=>Object.fromEntries(deliveryItems.map(item=>[item.product_id,String(item.water)])));
+  const [deliveryShells,setDeliveryShells]=useState(String(target.new_shells??0));
+  const deliveryWater=deliveryItems.reduce((sum,item)=>sum+Number(deliveryCounts[item.product_id]),0);
+  const deliveryTotal=deliveryItems.reduce((sum,item)=>sum+Number(deliveryCounts[item.product_id])*item.water_price,0)+
+    Number(deliveryShells)*(target.shell_price??0);
+  const deliveryComplete=deliveryItems.every(item=>deliveryCounts[item.product_id]!=='')&&deliveryShells!=='';
+  const deliveryValid=deliveryComplete&&deliveryWater>0&&deliveryWater<=10000&&Number(deliveryShells)<=deliveryWater;
   const spareOptions=kind==='start'?products.filter(p=>p.active&&!target.stock_items.some(item=>item.product_id===p.id)):[];
   const reserve=spareOptions.filter(p=>extraBrands.includes(p.id)).map(p=>({product_id:p.id,name:p.name,reserved_water:0}));
   const stock = kind==='start'?[...target.stock_items,...reserve]:kind==='settle'?shiftStock(trips):[];
@@ -73,7 +81,8 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
   return <Dialog title={operations[kind]+(stop?' · заказ №'+target.id:'')} close={close}>
     <form onSubmit={e=>{
       e.preventDefault();
-      const body=operationInput(kind,target,new FormData(e.currentTarget),stock,shift);
+      if(kind==='deliver'&&!deliveryValid)return;
+      const body=operationInput(kind,target,new FormData(e.currentTarget),kind==='deliver'?deliveryItems:stock,shift);
       if(smaller)submit('load-request',target,{water:body.water,items:body.items});
       else submit(kind,target,body);
     }}>
@@ -96,8 +105,15 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
           {spareOptions.map(p=><label key={p.id} className="check"><input type="checkbox" checked={extraBrands.includes(p.id)}
             onChange={event=>setExtraBrands(ids=>event.target.checked?[...ids,p.id]:ids.filter(id=>id!==p.id))}/>{p.name}</label>)}
         </details>}
-        {kind==='deliver'&&<><Quantity label="Принято пустой тары, шт." name="empty"/>
-          <Field label={'Оплата · '+money(target.total)}><select name="paid" defaultValue="" required>
+        {kind==='deliver'&&<>
+          {deliveryItems.map(item=><Quantity key={item.product_id} name={'product-'+item.product_id}
+            label={'Фактически выдано, бут. · '+item.name+' · по заказу '+item.water}
+            value={deliveryCounts[item.product_id]} onChange={value=>setDeliveryCounts(counts=>({...counts,[item.product_id]:value}))}/>)}
+          <Quantity label="Выдано новой тары, шт." name="new_shells" max={deliveryWater} value={deliveryShells} onChange={setDeliveryShells}/>
+          <Quantity label="Принято пустой тары, шт." name="empty"/>
+          {deliveryComplete&&deliveryWater===0&&<p className="sub wide">Если клиент ничего не принял, выберите «Проблема с доставкой».</p>}
+          {Number(deliveryShells)>deliveryWater&&<p className="sub wide">Укажите количество выданной новой тары в пределах выданных бутылей.</p>}
+          <Field label={'Оплата · '+(deliveryValid?money(deliveryTotal):'уточните количество')}><select name="paid" defaultValue="" required>
             <option value="" disabled>Выберите результат</option><option value="yes">Оплата подтверждена</option>
             <option value="no">Пока не оплачено</option>
           </select></Field></>}
@@ -110,7 +126,7 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
         </>}
       </div>{error&&<p className="error" role="alert">{error}</p>}</div>
       <footer className="dialog-footer"><button type="button" onClick={close} disabled={busy}>Закрыть</button>
-        <button className="primary" disabled={busy||(!smaller&&review?.status==='pending')}>
+        <button className="primary" disabled={busy||(kind==='deliver'&&!deliveryValid)||(!smaller&&review?.status==='pending')}>
           {busy?'Сохраняем…':smaller?'Запросить согласование':label}</button></footer>
     </form>
   </Dialog>;
