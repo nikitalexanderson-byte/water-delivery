@@ -8,11 +8,6 @@ import {expireLocations} from './tracking.js';
 const config=configuration();
 const db=await database();
 if(process.env.SEED_DEMO==='true') await seed(db,config,process.env.DEMO_PASSWORD);
-if(/^(?:https:\/\/)?81-177-32-162\.sslip\.io\/?$/.test(process.env.WAYSLATE_REVIEW_SITE??'')){
-  const {provisionPlayReview}=await import('./play-review.js');
-  const {credentials}=await import('./play-review-config.js');
-  await provisionPlayReview(db,config,credentials);
-}
 const server=createApp({db,config}).listen(config.port,config.host,()=>console.log('WaySlate · '+config.host+':'+config.port));
 const stopExports=startSheetWorker(db,config.sheets);
 let locationCleanup;

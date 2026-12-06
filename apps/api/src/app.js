@@ -404,6 +404,9 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     yandex:Boolean(config.yandexMatrix?.apiKey),
     sheets:config.sheets?.enabled,
   });
+  app.get('/play-review/location-foreground.mp4',(req,res)=>{
+    res.sendFile(fileURLToPath(new URL('../../web/public/play-review/location-foreground.mp4',import.meta.url)));
+  });
   app.use(express.static(fileURLToPath(new URL('../../web/dist/',import.meta.url))));
   app.use((err,req,res,next)=>{
     if(err instanceof PlaceSearchError){
