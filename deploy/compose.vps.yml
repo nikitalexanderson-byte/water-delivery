@@ -32,9 +32,14 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?}
       SEED_DEMO: "false"
       REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-true}
-      WAYSLATE_DATA_CONTROLLER: ${WAYSLATE_DATA_CONTROLLER:-}
-      WAYSLATE_PRIVACY_EMAIL: ${WAYSLATE_PRIVACY_EMAIL:-}
-      WAYSLATE_DATA_RETENTION: ${WAYSLATE_DATA_RETENTION:-}
+      WAYSLATE_DATA_CONTROLLER: "${WAYSLATE_DATA_CONTROLLER:-Ляпин Никита Александрович}"
+      WAYSLATE_PRIVACY_EMAIL: "${WAYSLATE_PRIVACY_EMAIL:-nikitalexanderson@gmail.com}"
+      WAYSLATE_DATA_RETENTION: >-
+        ${WAYSLATE_DATA_RETENTION:-Данные профиля хранятся, пока требуется доступ к WaySlate.
+        Данные заказов и смен хранятся, пока нужны для доставки, сверки, исполнения обязанностей или разрешения конкретного спора.
+        По достижении цели или отзыве согласия данные удаляются в течение 30 дней в случаях, предусмотренных статьёй 21 Федерального закона № 152-ФЗ.
+        Если закон требует сохранить отдельные учётные документы или остаётся другое законное основание, сохраняется только необходимая часть на срок, который действует для этого основания.
+        Доступ к ней ограничивается.}
       BUSINESS_TZ: ${BUSINESS_TZ:-Europe/Moscow}
       BASE_ADDRESS: ${BASE_ADDRESS:-}
       BASE_LAT: ${BASE_LAT:-}

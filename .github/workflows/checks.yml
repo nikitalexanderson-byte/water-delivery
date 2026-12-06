@@ -95,6 +95,11 @@ jobs:
         run: |
           curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://localhost:19080/health/ready
           curl -fsS http://localhost:19080/route-map/example.json > /dev/null
+          curl -fsS http://localhost:19080/api/config | jq -e '.privacy_available == true'
+          curl -fsS http://localhost:19080/privacy -o "$RUNNER_TEMP/wayslate-privacy.html"
+          curl -fsS http://localhost:19080/account-deletion -o "$RUNNER_TEMP/wayslate-account-deletion.html"
+          grep -Fq 'mailto:nikitalexanderson@gmail.com' "$RUNNER_TEMP/wayslate-privacy.html"
+          grep -Fq 'mailto:nikitalexanderson@gmail.com?subject=' "$RUNNER_TEMP/wayslate-account-deletion.html"
           curl -fsSI http://localhost:19080/downloads/wayslate.apk | grep -iF 'content-type: application/vnd.android.package-archive'
           curl -fsSI http://localhost:19080/downloads/wayslate.apk | grep -iF 'content-disposition: attachment; filename=wayslate.apk'
           curl -fsS http://localhost:19080/downloads/wayslate.apk | cmp - downloads/farvater-driver.apk

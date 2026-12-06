@@ -195,3 +195,16 @@ jobs:
           "${fetch[@]}" "$site/api/app-release" |
             jq -e --argjson version "$ANDROID_VERSION_CODE" --argjson bytes "$bytes" --arg hash "$checksum" \
               '.version_code==$version and .size_bytes==$bytes and .sha256==$hash' > /dev/null
+      - name: Verify public privacy and account deletion pages
+        if: inputs.target == 'production'
+        run: |
+          set -euo pipefail
+          site=${ANDROID_API_URL%/}
+          fetch=(curl --fail --silent --show-error --proto '=https' --connect-timeout 8 --max-time 25 --retry 2 --retry-all-errors)
+          "${fetch[@]}" "$site/api/config" | jq -e '.privacy_available == true' > /dev/null
+          "${fetch[@]}" "$site/privacy" -o "$RUNNER_TEMP/wayslate-privacy.html"
+          "${fetch[@]}" "$site/account-deletion" -o "$RUNNER_TEMP/wayslate-account-deletion.html"
+          grep -Fq 'Политика конфиденциальности' "$RUNNER_TEMP/wayslate-privacy.html"
+          grep -Fq 'Удаление аккаунта WaySlate' "$RUNNER_TEMP/wayslate-account-deletion.html"
+          grep -Fq 'mailto:' "$RUNNER_TEMP/wayslate-privacy.html"
+          grep -Fq 'mailto:' "$RUNNER_TEMP/wayslate-account-deletion.html"
