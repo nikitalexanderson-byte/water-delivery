@@ -1,6 +1,8 @@
 import {ensure} from './auth.js';
 import {one,rows} from './db.js';
 
+const locationLifetime="interval '5 minutes'";
+
 export function currentLocations(tx,user,date,now){
   const driver=user.role==='driver'?user.id:null;
   return rows(tx,`SELECT l.trip_id,l.lat,l.lon,l.accuracy,l.bearing,l.observed_at,
@@ -8,7 +10,11 @@ export function currentLocations(tx,user,date,now){
     FROM trip_locations l JOIN trips t ON t.id=l.trip_id JOIN shifts s ON s.id=t.shift_id
     JOIN accounts a ON a.id=s.driver_id
     WHERE a.team_id=$1 AND s.date=$2 AND ($3::int IS NULL OR a.id=$3) AND t.status='active'
-      AND l.observed_at >= $4::timestamptz - interval '5 minutes' ORDER BY l.trip_id`,[user.team_id,date,driver,now.toISOString()]);
+      AND l.observed_at >= $4::timestamptz - ${locationLifetime} ORDER BY l.trip_id`,[user.team_id,date,driver,now.toISOString()]);
+}
+
+export function expireLocations(tx,now=new Date()){
+  return tx.query(`DELETE FROM trip_locations WHERE observed_at < $1::timestamptz - ${locationLifetime}`,[now.toISOString()]);
 }
 
 export async function updateLocation(tx,user,id,input,now){

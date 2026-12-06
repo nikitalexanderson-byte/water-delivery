@@ -7,6 +7,7 @@ import {calendar,configuration} from '../src/config.js';
 import {database} from '../src/db.js';
 import {passwordHash} from '../src/auth.js';
 import {exportOne} from '../src/sheets.js';
+import {expireLocations} from '../src/tracking.js';
 
 test('три роли, одноразовые приглашения и изолированный журнал работы команды',async t=>{
   const db=await database({memory:true});
@@ -118,6 +119,11 @@ test('три роли, одноразовые приглашения и изол
     assert.equal(locations[0].stale,false);
   }
   assert.deepEqual((await ok(positions,{token:b.token})).locations,[]);
+  await db.transaction(tx=>expireLocations(tx,new Date(Date.parse(fix.observed_at)+5*60_000)));
+  assert.equal((await ok(positions,{token:a.token})).locations.length,1);
+  await db.transaction(tx=>expireLocations(tx,new Date(Date.parse(fix.observed_at)+6*60_000)));
+  assert.deepEqual((await ok(positions,{token:a.token})).locations,[]);
+  await post(position,driver.token,fix);
   await post(position,driver.token,{stop:true});
   assert.deepEqual((await ok(positions,{token:a.token})).locations,[]);
   await post(position,driver.token,fix);

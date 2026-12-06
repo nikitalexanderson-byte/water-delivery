@@ -397,8 +397,13 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     await audit(tx,u,'settlement.reviewed',id);return {ok:true};
   });
   app.use('/api',(req,res)=>res.status(404).json({error:'Метод API не найден'}));
-  privacyPages(app,config.privacy,{tiles:config.mapTilesEnabled,geocoder:config.geocoder.enabled,
-    routes:config.roadRouter.enabled||Boolean(config.yandexMatrix?.apiKey),sheets:config.sheets?.enabled});
+  privacyPages(app,config.privacy,{
+    tiles:config.mapTilesEnabled,
+    geocoder:config.geocoder.enabled&&new URL(config.geocoder.url).hostname,
+    roads:config.roadRouter.enabled&&new URL(config.roadRouter.url).hostname,
+    yandex:Boolean(config.yandexMatrix?.apiKey),
+    sheets:config.sheets?.enabled,
+  });
   app.use(express.static(fileURLToPath(new URL('../../web/dist/',import.meta.url))));
   app.use((err,req,res,next)=>{
     if(err instanceof PlaceSearchError){

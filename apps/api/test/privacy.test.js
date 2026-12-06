@@ -5,7 +5,10 @@ import {createApp} from '../src/app.js';
 import {configuration} from '../src/config.js';
 
 test('Политика и запрос на удаление открываются без входа с настроенным адресом поддержки',async()=>{
-  const config={...configuration(),privacy:{controller:'Учебный оператор <WaySlate>',email:'support+way@example.test',
+  const defaults=configuration();
+  const config={...defaults,mapTilesEnabled:false,geocoder:{...defaults.geocoder,enabled:true,url:'https://geo.example.test/api/'},
+    roadRouter:{...defaults.roadRouter,enabled:false},sheets:{enabled:false},yandexMatrix:{},
+    privacy:{controller:'Учебный оператор <WaySlate>',email:'support+way@example.test',
     retention:'Порядок хранения согласован для учебных данных.'}};
   const server=createApp({db:{},config}).listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -16,6 +19,8 @@ test('Политика и запрос на удаление открывают�
     const html=await policy.text();
     assert.match(html,/Учебный оператор &lt;WaySlate&gt;/);
     assert.match(html,/href="\/account-deletion"/);
+    assert.match(html,/Photon \(geo\.example\.test\)/);
+    assert.doesNotMatch(html,/OpenStreetMap|OSRM|Google Таблицы/);
     const deletion=await fetch(origin+'/account-deletion');
     assert.equal(deletion.status,200);
     assert.match(await deletion.text(),/href="mailto:support%2Bway@example.test\?subject=/);
