@@ -15,7 +15,7 @@ async function ownShift(tx,user,id){
   ensure(shift,'Смена не найдена',404);
   return shift;
 }
-async function ownTrip(tx,user,id){
+export async function ownTrip(tx,user,id){
   const trip=await one(tx,`SELECT t.* FROM trips t JOIN shifts s ON t.shift_id=s.id JOIN accounts a ON a.id=s.driver_id
     WHERE t.id=$1 AND s.driver_id=$2 AND a.team_id=$3`,[id,user.id,user.team_id]);
   ensure(trip,'Рейс не найден',404);

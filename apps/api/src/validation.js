@@ -72,13 +72,14 @@ export const failure=version.extend({reason:z.string().trim().min(1).max(500)});
 const pump=z.object({quantity:count.min(1),unit_price:price.min(1)});
 export const pumpPrice=z.object({unit_price:price.min(1).nullable()});
 export const sale=z.object({customer_order_id:id.optional(),
+  existing_customer:z.object({id,category:z.enum(['retail','wholesale'])}).optional(),
   new_customer:z.object({name:text,phone,address:text,category:z.enum(['retail','wholesale'])}).optional(),
   mall_floor:z.number().int().min(-5).max(150).optional(),
   product_id:id.optional(),water:count.min(1),new_shells:count,water_price:price,
   payment_method:z.enum(['cash','bank']),company:z.string().trim().max(200).default(''),paid:z.boolean(),empty:count,
   past_sale:z.object({revision:id,water_left:count}).optional(),pump:pump.optional()})
-  .refine(x=>[x.customer_order_id,x.new_customer,x.mall_floor].filter(value=>value!==undefined).length===1,
-    'Укажите точку рейса, нового клиента или этаж ТЦ')
+  .refine(x=>[x.customer_order_id,x.existing_customer,x.new_customer,x.mall_floor].filter(value=>value!==undefined).length===1,
+    'Выберите клиента, точку рейса или этаж ТЦ')
   .refine(x=>x.new_shells<=x.water,'Новой тары больше, чем воды')
   .refine(x=>x.payment_method!=='bank'||x.company,'Для безнала укажите компанию');
 export const returned=z.object({actual_return:minute});

@@ -290,6 +290,7 @@ internal fun PointView(
     activeStopTrip: Trip?,
     locked: Boolean,
     open: (String, Int) -> Unit,
+    sellRemainder: (Int, Int) -> Unit,
     arrived: () -> Unit,
 ) {
     val trip = day.trips.firstOrNull { it.id == stop.tripId } ?: return
@@ -307,6 +308,21 @@ internal fun PointView(
         "${stop.name} · ${clock(stop.start)}–${clock(stop.end)}",
         style = MaterialTheme.typography.titleMedium,
     )
+    if (activeStopTrip != null && stop.status == "delivered" && stop.shortBrands.isNotEmpty()) {
+        val options = day.sales(trip)
+        CardBlock {
+            Heading("Свободный остаток после выдачи")
+            if (options.isEmpty()) Muted("Свободной воды на борту нет.")
+            else {
+                var selected by rememberSaveable(stop.id) { mutableIntStateOf(0) }
+                val brand = options.find { it.product.id == selected }
+                    ?: options.find { it.product.id in stop.shortBrands } ?: options.first()
+                Choices(options.map { it.product.id.toString() to "${it.product.name} · ${it.free} бут." },
+                    brand.product.id.toString()) { selected = it.toInt() }
+                Action("Продать остаток", !locked, Mark.Plus) { sellRemainder(trip.id, brand.product.id) }
+            }
+        }
+    }
     trip.saleGroups.firstOrNull { stop.id in it.relatedIds }?.let { sale -> CardBlock {
         PairLine(if (stop.id in sale.deliveryIds) "С учётом допродажи" else "Уже выдано этому клиенту",
             "${sale.water} бут. · ${money(sale.amount)}")

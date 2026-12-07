@@ -1199,3 +1199,67 @@ test('Подтверждение фактической выдачи сохра�
     assert.equal((await day('operator',date)).orders.find(entry=>entry.id===next.id).delivery_plan,null);
   }finally{now=initial;}
 });
+
+test('Неполная доставка, продажа остатка клиенту команды и повтор подтверждения',async()=>{
+  const initial=now;
+  now=new Date(localTime('08:00').getTime()+97*86400000);
+  const {today:date}=calendar(config,now);
+  try{
+    const {vehicles}=await success(http('GET','/resources','operator'));
+    const product=(await day('driver1',date)).products[0];
+    const shift=await post('operator','/shifts',{date,driver_id:accounts.driver1.user.id,vehicle_id:vehicles[0].id,
+      start_min:480,end_min:1200});
+    await post('driver1','/shifts/'+shift.id+'/confirm',{});
+    const create=(water,fields)=>post('operator','/orders',{...details(date),water,new_shells:0,water_price:35000,...fields});
+    const partial=await create(4,{new_shells:2});
+    const reserved=await create(2,{address:'Остаточная улица, 17',phone:'+70000097197'});
+    for(const order of [partial,reserved])await post('operator','/plan',{date,order_id:order.id,shift_id:shift.id});
+    const [trip]=(await day('driver1',date)).trips;
+    await post('driver1','/trips/'+trip.id+'/start',{actual_start:480,water:6});
+    const orders=(await day('driver1',date)).orders;
+    const delivery={version:orders.find(o=>o.id===partial.id).version,items:[{product_id:product.id,water:2}],
+      new_shells:0,empty:2,paid:true};
+    const deliverPath='/orders/'+partial.id+'/deliver';
+    const deliveryKey=randomUUID();
+    await post('driver1',deliverPath,delivery,deliveryKey);
+    await post('driver1',deliverPath,delivery,deliveryKey);
+    const balance=async()=>{
+      const state=(await day('driver1',date)).trips[0];
+      const brand=state.stock_items.find(row=>row.product_id===product.id);
+      return [brand.water_left,brand.reserved_water,state.empty_collected];
+    };
+    assert.deepEqual(await balance(),[4,2,2]);
+    const recipient=orders.find(o=>o.id===reserved.id).customer_id;
+    const [otherTeam]=await execute("INSERT INTO teams(name) VALUES ('Команда для проверки остатка') RETURNING id");
+    const [foreign]=await execute(`INSERT INTO customers(name,phone,address,team_id) VALUES
+      ('Другой покупатель','+70000097197','Остаточная улица, 17',$1) RETURNING id`,[otherTeam.id]);
+    const search='/trips/'+trip.id+'/sale-customers?q=';
+    for(const term of ['0000097197','Остаточная улица']){
+      const page=await success(http('GET',search+encodeURIComponent(term),'driver1'));
+      assert.deepEqual(page.customers.map(c=>c.id),[recipient]);
+    }
+    assert.equal((await http('GET',search+'97197','driver2')).status,404);
+    const salePath='/trips/'+trip.id+'/sale';
+    const sale={existing_customer:{id:recipient,category:'retail'},product_id:product.id,water:2,
+      new_shells:0,water_price:35000,payment_method:'cash',empty:0,paid:true};
+    assert.equal((await http('POST',salePath,'driver1',{...sale,water:3},randomUUID())).status,409);
+    assert.equal((await http('POST',salePath,'driver1',{...sale,existing_customer:{id:foreign.id,category:'retail'}},randomUUID())).status,404);
+    assert.deepEqual(await balance(),[4,2,2]);
+    const saleKey=randomUUID();
+    const [first,retry]=await Promise.all([post('driver1',salePath,sale,saleKey),post('driver1',salePath,sale,saleKey)]);
+    assert.deepEqual(first,retry);
+    assert.deepEqual(await balance(),[2,2,2]);
+    assert.equal((await http('POST',salePath,'driver1',{...sale,water:1},randomUUID())).status,409);
+    await post('driver1','/orders/'+reserved.id+'/deliver',{...delivery,version:orders.find(o=>o.id===reserved.id).version,
+      empty:0,new_shells:2});
+    assert.deepEqual(await balance(),[0,0,2]);
+    const completed=(await day('operator',date)).orders;
+    const sold=completed.find(o=>o.id===first.id);
+    assert.deepEqual([sold.customer_id,sold.origin,sold.source_order_id,sold.water],[recipient,'on_site',null,2]);
+    const ids=[partial.id,reserved.id,first.id];
+    const receipts=await execute('SELECT amount FROM receipts WHERE order_id=ANY($1) ORDER BY order_id',[ids]);
+    assert.deepEqual(receipts.map(r=>Number(r.amount)),[70000,120000,70000]);
+    const movements=await execute("SELECT full_delta,empty_delta,sold_shells FROM inventory WHERE order_id=ANY($1) AND kind='delivery' ORDER BY order_id",[ids]);
+    assert.deepEqual(movements.map(r=>[r.full_delta,r.empty_delta,r.sold_shells]),[[-2,2,0],[-2,0,2],[-2,0,0]]);
+  }finally{ now=initial; }
+});

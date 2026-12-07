@@ -53,18 +53,28 @@ export async function onSiteSale(tx,user,id,input,config){
   let sale;
   const mall=input.mall_floor!==undefined;
   const venue='ТЦ Тёплый Стан';
-  const walkUp=mall?{name:venue,phone:'',address:venue,category:'retail'}:input.new_customer;
+  let walkUp=mall?{name:venue,phone:'',address:venue,category:'retail'}:input.new_customer;
+  if(input.existing_customer){
+    const record=await one(tx,'SELECT id,name,phone,address FROM customers WHERE id=$1 AND team_id=$2 AND mall_floor IS NULL',
+      [input.existing_customer.id,user.team_id]);
+    ensure(record,'Клиент не найден',404);
+    walkUp={...record,category:input.existing_customer.category};
+  }
   if(walkUp){
     const {name,phone,address,category}=walkUp;
-    const customer=mall?await one(tx,`INSERT INTO customers(name,phone,address,team_id,mall_floor) VALUES($1,$2,$3,$4,$5)
-        ON CONFLICT(team_id,mall_floor) WHERE mall_floor IS NOT NULL DO UPDATE SET address=EXCLUDED.address RETURNING id`,
-      [name,phone,address,user.team_id,input.mall_floor]):
-      await one(tx,'INSERT INTO customers(name,phone,address,team_id) VALUES($1,$2,$3,$4) RETURNING id',
-        [name,phone,address,user.team_id]);
+    let customerId=walkUp.id;
+    if(!customerId){
+      const created=mall?await one(tx,`INSERT INTO customers(name,phone,address,team_id,mall_floor) VALUES($1,$2,$3,$4,$5)
+          ON CONFLICT(team_id,mall_floor) WHERE mall_floor IS NOT NULL DO UPDATE SET address=EXCLUDED.address RETURNING id`,
+        [name,phone,address,user.team_id,input.mall_floor]):
+        await one(tx,'INSERT INTO customers(name,phone,address,team_id) VALUES($1,$2,$3,$4) RETURNING id',
+          [name,phone,address,user.team_id]);
+      customerId=created.id;
+    }
     sale=await one(tx,`INSERT INTO orders(customer_id,name,phone,address,address_verified,date,window_start,window_end,
       water,new_shells,water_price,shell_price,category,payment_method,company,note,trip_id,status,origin,water_subtotal,floor,mall_floor)
       VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Продажа на месте',$15,'assigned','on_site',$16,$17,$18)
-      RETURNING id,version`,[customer.id,name,phone,address,trip.date,trip.start_min,trip.end_min,input.water,input.new_shells,
+      RETURNING id,version`,[customerId,name,phone,address,trip.date,trip.start_min,trip.end_min,input.water,input.new_shells,
         input.water_price,config.shellPrice,category,input.payment_method,input.company,id,basket.water_subtotal,input.mall_floor??1,input.mall_floor??null]);
   }else sale=await one(tx,`INSERT INTO orders(customer_id,name,phone,address,address_verified,date,window_start,window_end,
     water,new_shells,water_price,shell_price,category,payment_method,company,floor,lift,checkpoint,height_limit_mm,

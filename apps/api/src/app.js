@@ -11,7 +11,7 @@ import {findCustomers,readCustomerHistory} from './customers.js';
 import {createPlaceSearch,PlaceSearchError} from './places.js';
 import {createRoadRouter,exampleStops,tripStops} from './road-routes.js';
 import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,refreshShiftPlan,suggestAssignments,decideTripLoad} from './orders.js';
-import {confirmShift,startTrip,correctTripStock,requestTripLoad,arrive,deliver,returnTrip,sellPump,settle} from './execution.js';
+import {ownTrip,confirmShift,startTrip,correctTripStock,requestTripLoad,arrive,deliver,returnTrip,sellPump,settle} from './execution.js';
 import {reportCsv} from './csv.js';
 import {catalog,createProduct,editProduct} from './products.js';
 import {failDelivery,onSiteSale} from './outcomes.js';
@@ -211,6 +211,15 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     ensure(office.includes(req.user.role),denied,403);
     const q=v.placeQuery.parse(req.query.q);
     res.json({places:await searchPlaces(q)});
+  });
+  app.get('/api/trips/:id/sale-customers',async(req,res)=>{
+    ensure(drivers.includes(req.user.role),denied,403);
+    const q=z.string().trim().min(3).max(200).parse(req.query.q);
+    res.json(await db.transaction(async tx=>{
+      const trip=await ownTrip(tx,req.user,idOf(req));
+      ensure(trip.status==='active','Выбор клиента доступен в активном рейсе');
+      return findCustomers(tx,{q},req.user.team_id);
+    }));
   });
   app.get('/api/customers',async(req,res)=>{
     ensure(office.includes(req.user.role),denied,403);

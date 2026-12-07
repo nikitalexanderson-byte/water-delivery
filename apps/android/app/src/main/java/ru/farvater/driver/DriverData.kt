@@ -46,7 +46,12 @@ internal data class Stop(
     val latitude: Double? = null, val longitude: Double? = null, val sourceOrderId: Int? = null,
     val arrived: Boolean = false, val heightLimitMm: Int = 0, val parkingMinutes: Int = 0, val hasCart: Boolean = false,
     val deliveryPlan: List<OrderItem> = emptyList(),
-)
+) {
+    val shortBrands: Set<Int> get() {
+        val issued = items.associate { it.productId to it.water }
+        return deliveryPlan.filter { it.water > (issued[it.productId] ?: 0) }.map { it.productId }.toSet()
+    }
+}
 
 internal data class Trip(
     val id: Int, val number: Int, val status: String, val plannedWater: Int,

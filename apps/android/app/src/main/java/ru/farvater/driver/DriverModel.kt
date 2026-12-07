@@ -303,6 +303,15 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissMessage() { message = ""; failed = false }
 
+    suspend fun searchSaleCustomers(tripId: Int, query: String): List<SaleCustomer> {
+        val encoded = android.net.Uri.encode(query)
+        val rows = api.call("trips/$tripId/sale-customers?q=$encoded", token).getJSONArray("customers")
+        return List(rows.length()) { index ->
+            val row = rows.getJSONObject(index)
+            SaleCustomer(row.getInt("id"), row.getString("name"), row.getString("phone"), row.getString("address"))
+        }
+    }
+
     fun write(path: String, body: JSONObject, label: String, saved: () -> Unit = {}) = action {
         check(pending == null)
         val command = json("path" to path, "body" to body, "key" to UUID.randomUUID().toString(),

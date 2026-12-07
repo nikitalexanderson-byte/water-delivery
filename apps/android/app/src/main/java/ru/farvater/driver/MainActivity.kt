@@ -180,6 +180,7 @@ private fun DriverWorkspace(model: DriverModel) {
     var detail by rememberSaveable(model.date) { mutableIntStateOf(0) }
     var form by rememberSaveable(model.date) { mutableStateOf("") }
     var objectId by rememberSaveable(model.date) { mutableIntStateOf(0) }
+    var remainderProduct by rememberSaveable(model.date) { mutableIntStateOf(0) }
     val day = model.day
     val next = day?.focus(model.date == model.today)
     val locked = model.busy || model.offline || model.pending != null
@@ -215,6 +216,10 @@ private fun DriverWorkspace(model: DriverModel) {
         form = kind
         objectId = id
         model.dismissMessage()
+    }
+    fun afterDelivery(id: Int) {
+        tab = Tab.Shift
+        detail = model.day?.stops?.find { it.id == id && it.shortBrands.isNotEmpty() }?.id ?: 0
     }
     fun runNext(task: ShiftFocus) {
         when (task.kind) {
@@ -335,7 +340,8 @@ private fun DriverWorkspace(model: DriverModel) {
                         Muted("Повторим сохранённую запись с тем же номером операции.")
                         Action("Проверить и повторить", true, Mark.Refresh) {
                             model.retry { path ->
-                                if (path.endsWith("/deliver") || path.endsWith("/fail")) {
+                                if (path.endsWith("/deliver")) afterDelivery(path.split('/')[1].toInt())
+                                else if (path.endsWith("/fail")) {
                                     tab = Tab.Shift
                                     detail = 0
                                 }
@@ -367,7 +373,10 @@ private fun DriverWorkspace(model: DriverModel) {
                         }
                     }
                     when {
-                        stop != null -> PointView(stop, day, next, activeStopTrip, locked, ::open) {
+                        stop != null -> PointView(stop, day, next, activeStopTrip, locked, ::open, { tripId, productId ->
+                            remainderProduct = productId
+                            open("remainder_sale", tripId)
+                        }) {
                             model.write("orders/${stop.id}/arrive", json("version" to stop.version), "Прибытие отмечено.")
                         }
                         tab == Tab.Account -> AccountView(model) { open("password", 0) }
@@ -383,10 +392,11 @@ private fun DriverWorkspace(model: DriverModel) {
     }
     val dismiss = { if (!model.busy) form = "" }
     val saved = {
-        if (form == "settle") tab = Tab.Stock
-        if (form == "deliver" || form == "fail") tab = Tab.Shift
-        form = ""
         detail = 0
+        if (form == "settle") tab = Tab.Stock
+        if (form == "deliver") afterDelivery(objectId)
+        if (form == "fail") tab = Tab.Shift
+        form = ""
     }
     val serverError = model.message.takeIf { model.failed }.orEmpty()
     when (form) {
@@ -416,13 +426,15 @@ private fun DriverWorkspace(model: DriverModel) {
         "pump-sale" -> PumpSaleDialog(day?.pumpPrice, dismiss, !locked, serverError) { body ->
             model.write("trips/$objectId/pump-sale", body, "Продажа помпы записана в смену", saved)
         }
-        "sale", "new_sale" -> {
+        "sale", "new_sale", "remainder_sale" -> {
             val existing = form == "sale"
             val point = if (existing) day?.stops?.find { it.id == objectId } else null
             val tripId = if (existing) point?.tripId else objectId
             val trip = day?.trips?.find { it.id == tripId }
             if (trip != null)
-                SaleDialog(point, trip, day.sales(trip), day.products, model.shellPrice, day.pumpPrice, dismiss, !locked, serverError) { body ->
+                SaleDialog(point, trip, day.sales(trip), day.products, model.shellPrice, day.pumpPrice,
+                    remainderProduct.takeIf { form == "remainder_sale" }, model::searchSaleCustomers,
+                    dismiss, !locked, serverError) { body ->
                     model.write(
                         "trips/${trip.id}/sale",
                         body,
