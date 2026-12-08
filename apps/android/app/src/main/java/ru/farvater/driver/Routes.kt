@@ -80,8 +80,8 @@ internal fun RouteView(day: Day?, task: ShiftFocus?, base: MapBase, repository: 
         Action(if (task.kind == "start") "Проверить загрузку и выехать" else "Отметить возврат",
             !locked, if (task.kind == "start") Mark.Van else Mark.Route) { run(task) }
     }
+    shown.forEach { recommendation(it.trip.id) }
     if (day != null && activeTrip != null && shown.any { it.trip.id == activeTrip.id }) {
-        recommendation(activeTrip.id)
         NewSaleAction(day, activeTrip, locked) { run(ShiftFocus("new_sale", activeTrip.id)) }
         OutlinedButton(onClick = { run(ShiftFocus("pump-sale", activeTrip.id)) }, enabled = !locked,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Продажа помпы") }
@@ -161,7 +161,19 @@ internal fun RouteView(day: Day?, task: ShiftFocus?, base: MapBase, repository: 
                     if (!point.arrived) NavigateTo(point.address, point.latitude, point.longitude)
                     Setting(Mark.Pin, "Следующая точка", point.address) { select(point.id) }
                 }
-                YandexActions(trip.trip.base ?: base, payload.getJSONArray("trips").getJSONObject(0).getJSONArray("stops"))
+                val active = trip.trip.status == "active"
+                val allStops = payload.getJSONArray("trips").getJSONObject(0).getJSONArray("stops")
+                val navigationStops = if (!active) allStops else {
+                    val remaining = trip.points.filter { it.status == "assigned" }.map { it.id.toString() }.toSet()
+                    JSONArray().apply {
+                        for (i in 0 until allStops.length()) {
+                            val waypoint = allStops.getJSONObject(i)
+                            if (waypoint.getString("id") in remaining) put(waypoint)
+                        }
+                    }
+                }
+                if (!active || navigationStops.length() > 0)
+                    YandexActions(trip.trip.base ?: base, navigationStops, fromCurrent = active)
             }
         } else if (shown.size > 1) Muted("Выберите один рейс для маршрута в Яндекс Картах.")
     }
@@ -202,9 +214,9 @@ private fun TrackingPanel(tripId: Int, sharing: TrackingState) {
 }
 
 @Composable
-internal fun YandexActions(base: MapBase, stops: JSONArray) {
+internal fun YandexActions(base: MapBase, stops: JSONArray, fromCurrent: Boolean = false) {
     val context = LocalContext.current
-    val links = yandexRoutes(base, stops)
+    val links = yandexRoutes(base, stops, fromCurrent)
     var launchError by remember(links) { mutableStateOf(false) }
     if (links.isEmpty()) Muted("Для Яндекс Карт нужны координаты всех остановок рейса.")
     links.forEach { link ->

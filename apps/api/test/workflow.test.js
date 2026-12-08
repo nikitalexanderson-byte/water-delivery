@@ -145,6 +145,52 @@ test('Фактический выезд и возврат пересчитыва
   } finally { now=saved; }
 });
 
+test('Экспедитор выбирает первую точку до выезда и в пути, частичная геопривязка сохраняет подсказку',async()=>{
+  const initial=now;
+  now=new Date(localTime('10:00').getTime()+111*86400000);
+  const {today:date}=calendar(config,now);
+  try{
+    const {vehicles}=await success(http('GET','/resources','operator'));
+    const shift=await post('operator','/shifts',{date,driver_id:accounts.driver1.user.id,
+      vehicle_id:vehicles[0].id,start_min:480,end_min:1300});
+    await post('driver1','/shifts/'+shift.id+'/confirm',{});
+    const orders=[];
+    for(const coordinate of [{latitude:55.71,longitude:37.61},{},{latitude:55.73,longitude:37.63}]){
+      const order=await post('operator','/orders',{...details(date),...coordinate,water:3,window_end:1250});
+      await post('operator','/plan',{date,order_id:order.id,shift_id:shift.id});
+      orders.push(order);
+    }
+    const own=()=>day('driver1',date);
+    const [trip]=(await own()).trips;
+    await execute('UPDATE trips SET base_lat=55.7,base_lon=37.6 WHERE id=$1',[trip.id]);
+    const endpoint='/trips/'+trip.id+'/route-order';
+    const ordered=async user=>(await day(user,date)).orders.filter(o=>o.trip_id===trip.id).sort((a,b)=>a.position-b.position);
+    const initialOrders=await ordered('driver1');
+    const first=initialOrders.at(-1);
+    const payload={order_id:first.id,version:first.version};
+    assert.equal((await http('POST',endpoint,'driver2',payload,randomUUID())).status,404);
+    assert.equal((await http('POST',endpoint,'operator',payload,randomUUID())).status,403);
+    const choiceKey=randomUUID();
+    await post('driver1',endpoint,payload,choiceKey);
+    await post('driver1',endpoint,payload,choiceKey);
+    assert.equal((await ordered('operator'))[0].id,first.id);
+    await post('driver1','/trips/'+trip.id+'/start',{actual_start:600,water:9});
+    await post('driver1','/trips/'+trip.id+'/location',{lat:55.74,lon:37.62,accuracy:20,bearing:null,age_ms:0});
+    const before=await ordered('driver1');
+    const inProgress='/trips/'+trip.id+'/next-delivery';
+    const preview=await success(http('GET',inProgress,'driver1'));
+    assert.equal(preview.status,'ready');
+    assert.equal(preview.origin,'live');
+    assert.equal(preview.estimated,true);
+    assert.deepEqual(preview.missing_points.map(point=>point.id),[orders[1].id]);
+    const next=before.at(-1);
+    const action={order_id:next.id,version:next.version};
+    await post('driver1',endpoint,action);
+    assert.equal((await ordered('operator'))[0].id,next.id);
+    assert.equal((await http('POST',endpoint,'driver1',{...action,version:action.version-1},randomUUID())).status,409);
+  }finally{now=initial;}
+});
+
 test('Досрочная доставка действует только в день согласия и сохраняет исходную дату при неудачном назначении',async()=>{
   const initial=now;
   now=new Date(localTime('12:00').getTime()+79*86400000);

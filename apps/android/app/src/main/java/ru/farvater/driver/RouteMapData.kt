@@ -113,16 +113,16 @@ internal fun mapPayload(
 
 internal data class YandexLink(val title: String, val url: String)
 
-internal fun yandexRoutes(base: MapBase, stops: JSONArray): List<YandexLink> {
+internal fun yandexRoutes(base: MapBase, stops: JSONArray, fromCurrent: Boolean = false): List<YandexLink> {
     if (stops.length() == 0) return emptyList()
     val knownBase = base.lat != null && base.lon != null
     val points = buildList {
-        if (knownBase) add("${base.lat},${base.lon}")
+        if (fromCurrent) add("") else if (knownBase) add("${base.lat},${base.lon}")
         for (i in 0 until stops.length()) {
             val stop = stops.getJSONObject(i)
             val lat = stop.optDouble("lat").takeIf { it in -90.0..90.0 } ?: return emptyList()
             val lon = stop.optDouble("lon").takeIf { it in -180.0..180.0 } ?: return emptyList()
-            if (stops.length() == 1 && !knownBase)
+            if (stops.length() == 1 && !knownBase && !fromCurrent)
                 return listOf(YandexLink("Точка в Яндекс Картах", "https://yandex.ru/maps/?pt=$lon,$lat&z=16"))
             add("$lat,$lon")
         }
@@ -131,7 +131,9 @@ internal fun yandexRoutes(base: MapBase, stops: JSONArray): List<YandexLink> {
     return (0 until points.lastIndex step 9).mapIndexed { part, start ->
         val path = points.drop(start).take(10).joinToString("~")
         YandexLink(
-            if (points.size <= 10) "Открыть в Яндекс Картах"
+            if (points.size <= 10) {
+                if (fromCurrent) "Оставшийся маршрут в Яндекс Картах" else "Открыть в Яндекс Картах"
+            }
             else "Яндекс Карты · участок ${part+1}",
             "https://yandex.ru/maps/?rtt=auto&rtext=" + path,
         )

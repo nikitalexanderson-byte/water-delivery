@@ -28,7 +28,8 @@ export async function queueSheetExport(tx,shift,driverName,report){
   const row=[report.id,shift.date,shift.id,driverName,details.name,details.trips,details.retail,report.delivered_stops-details.retail,
     report.delivered_water,report.sold_shells,e.water,a.water,e.empty,a.empty,e.cash/100,a.cash/100,e.bank/100,a.bank/100,
     Number(report.unpaid)/100,Number(report.earnings)/100,report.loader_minutes/60,report.matched?'Отчёт совпал':'Отчёт не совпал'];
-  await tx.query('INSERT INTO sheet_exports(settlement_id,payload) VALUES($1,$2)',[report.id,JSON.stringify(row)]);
+  await tx.query('INSERT INTO sheet_exports(settlement_id,payload) VALUES($1,$2) ON CONFLICT(settlement_id) DO NOTHING',
+    [report.id,JSON.stringify(row)]);
 }
 
 export function googleSheetWriter(settings,http=fetch){

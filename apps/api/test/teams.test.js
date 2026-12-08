@@ -182,4 +182,27 @@ test('Роли сотрудников, приёмка и изоляция дос
   assert.equal(writes[0][20],1);
   assert.equal((await ok('/day?date='+today,{token:a.token})).reports[0].export_status,'sent');
   assert.deepEqual((await ok('/day?date='+today,{token:b.token})).reports,[]);
+
+  const {id:driverId}=await post('/accounts',a.token,{...fields('second-driver'),role:'driver'});
+  const secondDriver=await post('/login',null,fields('second-driver'));
+  const secondVehicle=await post('/vehicles',a.token,{name:'Машина для повторной проверки',capacity_kg:2600,extra_kg:0,
+    length_mm:4200,body_height_mm:2200,total_height_mm:2600});
+  const secondShift=await post('/shifts',a.token,{date:today,driver_id:driverId,vehicle_id:secondVehicle.id,start_min:480,end_min:1080});
+  await post('/shifts/'+secondShift.id+'/confirm',secondDriver.token,{});
+  const secondOrder=await post('/orders',operator.token,body);
+  await post('/plan',operator.token,{date:today,order_id:secondOrder.id,shift_id:secondShift.id});
+  const view=()=>ok('/day?date='+today,{token:secondDriver.token});
+  const [secondTrip]=(await view()).trips;
+  await post('/trips/'+secondTrip.id+'/start',secondDriver.token,{actual_start:480,water:2});
+  const [secondStop]=(await view()).orders;
+  await post('/orders/'+secondStop.id+'/deliver',secondDriver.token,{version:secondStop.version,empty:2,paid:true});
+  await post('/trips/'+secondTrip.id+'/return',secondDriver.token,{actual_return:600});
+  const submitted=await post('/shifts/'+secondShift.id+'/settle',secondDriver.token,{...payload,loader_minutes:0});
+  assert.equal(submitted.reviewed,false);
+  assert.equal(await exportOne(db,async row=>writes.push(row)),false);
+  await post('/reports/'+submitted.id+'/review',receiver.token,{});
+  await post('/reports/'+submitted.id+'/review',receiver.token,{});
+  assert.equal(await exportOne(db,async row=>writes.push(row)),true);
+  assert.equal(await exportOne(db,async row=>writes.push(row)),false);
+  assert.equal(writes[1][0],submitted.id);
 });

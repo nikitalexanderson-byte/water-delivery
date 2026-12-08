@@ -335,7 +335,8 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
     private suspend fun send(command: JSONObject) {
         val path = command.getString("path")
         val response = try {
-            api.call(path, token, command.getJSONObject("body"), command.getString("key"))
+            api.call(path, token, command.getJSONObject("body"), command.getString("key"),
+                readTimeoutMs = if (path.endsWith("/route-order")) 35_000 else 12_000)
         } catch (e: ApiError) {
             if (e.status in 400..499 && e.status !in listOf(401, 408, 429)) {
                 store.put("write:$account", null)

@@ -226,7 +226,8 @@ export async function settle(tx,user,id,input,config){
     [id,JSON.stringify(expected),JSON.stringify(actual),JSON.stringify(difference),matched,goods.delivered_water,
     sales.delivered_stops,goods.sold_shells,sales.earnings,sales.unpaid,loader_minutes,JSON.stringify(stockItems),receiving,receiving?user.id:null]);
   await tx.query("UPDATE shifts SET status='closed' WHERE id=$1",[id]);
-  if(config?.sheets?.enabled&&user.team_id===config.sheets.teamId)await queueSheetExport(tx,shift,shift.driver_name,report);
+  if(receiving&&config?.sheets?.enabled&&user.team_id===config.sheets.teamId)
+    await queueSheetExport(tx,shift,shift.driver_name,report);
   await audit(tx,user,'shift.settled',id,{matched,difference});
   return {...report,driver_name:shift.driver_name};
 }

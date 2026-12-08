@@ -10,18 +10,20 @@ const palette=['#16766c','#3865ba','#a55423','#7754a9','#926719','#337f99'];
 const number=new Intl.NumberFormat('ru-RU');
 const locationTime=new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const validPoint=p=>p && Number.isFinite(p.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p.lon)&&Math.abs(p.lon)<=180;
-function routeLinks(trip,base){
-  if(!trip.stops.length||trip.stops.some(s=>!validPoint(s)))return [];
-  const waypoints=validPoint(base)?[base,...trip.stops,base]:trip.stops;
+function routeLinks(trip,base,fromCurrent){
+  const stops=fromCurrent?trip.stops.filter(s=>s.status==='assigned'):trip.stops;
+  if(!stops.length||stops.some(s=>!validPoint(s)))return [];
+  const waypoints=[...(fromCurrent?[null]:validPoint(base)?[base]:[]),...stops,...(validPoint(base)?[base]:[])];
   if(waypoints.length===1){
     const p=waypoints[0];
     return [{url:'https://yandex.ru/maps/?'+new URLSearchParams({pt:p.lon+','+p.lat,z:'16'}),label:'Точка в Яндекс Картах'}];
   }
   const links=[];
   for(let i=0;i<waypoints.length-1;i+=9){
-    const path=waypoints.slice(i,i+10).map(p=>p.lat+','+p.lon).join('~');
+    const path=waypoints.slice(i,i+10).map(p=>p?p.lat+','+p.lon:'').join('~');
     links.push({url:'https://yandex.ru/maps/?'+new URLSearchParams({rtext:path,rtt:'auto'}),
-      label:waypoints.length<=10?'Открыть в Яндекс Картах':'Яндекс Карты · участок '+(links.length+1)});
+      label:waypoints.length<=10?(fromCurrent?'Оставшийся маршрут в Яндекс Картах':'Открыть в Яндекс Картах'):
+        'Яндекс Карты · участок '+(links.length+1)});
   }
   return links;
 }
@@ -165,7 +167,7 @@ export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo,drive
   const water=stops.reduce((total,s)=>total+s.water,0);
   const tripWater=active?.stops.reduce((sum,s)=>sum+s.water,0)??0;
   const depot=active?.base??base;
-  const links=active?routeLinks(active,depot):[];
+  const links=active?routeLinks(active,depot,workRoute&&active.status==='active'):[];
   const trip=workRoute&&day.trips.find(t=>String(t.id)===active?.id);
   const tripStarted=driverToday&&trip?.status==='active';
   const next=tripStarted?active.stops.find(s=>s.status==='assigned'):null;

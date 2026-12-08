@@ -10,7 +10,8 @@ import {orderArchive,orderCalendar} from './order-calendar.js';
 import {findCustomers,readCustomerHistory} from './customers.js';
 import {createPlaceSearch,PlaceSearchError} from './places.js';
 import {createRoadRouter,exampleStops,tripStops} from './road-routes.js';
-import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,refreshShiftPlan,suggestAssignments,decideTripLoad,nextDeliveryContext} from './orders.js';
+import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,refreshShiftPlan,suggestAssignments,decideTripLoad} from './orders.js';
+import {prepareDriverRoute,applyDriverRoute} from './driver-route.js';
 import {ownTrip,confirmShift,startTrip,correctTripStock,requestTripLoad,arrive,deliver,returnTrip,sellPump,settle} from './execution.js';
 import {reportCsv} from './csv.js';
 import {catalog,createProduct,editProduct} from './products.js';
@@ -21,8 +22,9 @@ import {appRelease} from './app-release.js';
 import {currentLocations,updateLocation} from './tracking.js';
 import {addBase,chooseBase,teamBases,trainingDepot} from './bases.js';
 import {prepareTrafficForecast,forecastRouting} from './traffic-forecast.js';
-import {maxTripWater,recommendNextDelivery} from './routing.js';
+import {maxTripWater} from './routing.js';
 import {privacyPages} from './privacy.js';
+import {queueSheetExport} from './sheets.js';
 
 const office=['operator','manager'];
 const administrators=['manager'];
@@ -149,7 +151,7 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
       if(key) ensure(uuid.safeParse(key).success,'Некорректный Idempotency-Key',400);
       const signature=key&&digest(req.method+' '+req.path+' '+JSON.stringify(input));
       const priorRequest=key&&prepare&&await db.transaction(tx=>one(tx,'SELECT 1 FROM requests WHERE actor=$1 AND key=$2',[req.user.id,key]));
-      const prepared=prepare&&!priorRequest?await prepare(req.user,input):null;
+      const prepared=prepare&&!priorRequest?await prepare(req.user,input,req):null;
       const result=await db.transaction(async tx=>{
         await writeLock(tx);
         ensure(await one(tx,'SELECT 1 FROM sessions WHERE digest=$1 AND expires_at>now()',[req.session]),'Сессия завершена',401);
@@ -200,30 +202,14 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
   });
   app.get('/api/trips/:id/next-delivery',async(req,res)=>{
     ensure(drivers.includes(req.user.role),denied,403);
-    const id=idOf(req);
-    const now=clock();
-    const context=await db.transaction(async tx=>{
-      await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-      return nextDeliveryContext(tx,req.user,id,config,now);
-    });
-    const {trip,trips}=context;
-    if(!trip.stops.length)return res.json({status:'empty'});
-    if(trip.stops.some(stop=>stop.arrived_at))return res.json({status:'planned',reason:'Сначала завершите доставку, где отмечено прибытие.'});
-    const {lat,lon}=teamConfig(req.user);
-    const base={latitude:trip.base_lat??lat,longitude:trip.base_lon??lon};
-    const hasPoint=p=>Number.isFinite(p?.latitude)&&Number.isFinite(p?.longitude);
-    const live=hasPoint(trip.live_origin);
-    const last=hasPoint(trip.last_visit);
-    const origin=live?trip.live_origin:last?trip.last_visit:base;
-    const points=[...new Set([origin,base,...trips.flatMap(t=>t.stops)])];
-    if(points.some(point=>!hasPoint(point)))return res.json({status:'planned',reason:'Для расчёта нужны координаты базы и оставшихся точек.'});
-    const roads=await roadRoute.durationMatrix(points);
-    const estimated=roadRoute.planningMap({lat:base.latitude,lon:base.longitude},config.routing);
-    const map=roads?{travelMinutes:(from,to)=>roads.travelMinutes(from??base,to??base)}:estimated;
-    const result=recommendNextDelivery({...context,origin,settings:config.routing,map});
-    res.json({status:result.order_id?'ready':'planned',...result,
-      origin:live?'live':last?'last_stop':'base',estimated:!roads});
+    const {response}=await prepareDriverRoute({db,user:req.user,id:idOf(req),config:teamConfig(req.user),now:clock(),road:roadRoute});
+    res.json(response);
   });
+  action('/trips/:id/route-order',drivers,z.object({order_id:v.id,version:v.id}),
+    (tx,user,input,req,prepared)=>applyDriverRoute(tx,user,idOf(req),teamConfig(user),clock(),prepared),
+    {repeat:true,prepare:(user,input,req)=>prepareDriverRoute({
+      db,user,id:idOf(req),config:teamConfig(user),now:clock(),road:roadRoute,input,
+    })});
   app.post('/api/trips/:id/location',async(req,res)=>{
     ensure(drivers.includes(req.user.role),denied,403);
     const input=req.body?.stop===true?null:locationSample.parse(req.body);
@@ -439,11 +425,14 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
   action('/shifts/:id/settle',[...drivers,...reception],v.settlement,(tx,u,b,r)=>settle(tx,u,idOf(r),b,config),{repeat:true});
   action('/reports/:id/review',[...administrators,...reception],blank,async(tx,u,b,r)=>{
     const id=idOf(r);
-    const item=await one(tx,`SELECT r.reviewed FROM settlements r JOIN shifts s ON s.id=r.shift_id
+    const item=await one(tx,`SELECT r.*,s.date::text AS date,s.vehicle_id,a.name AS driver_name
+      FROM settlements r JOIN shifts s ON s.id=r.shift_id
       JOIN accounts a ON a.id=s.driver_id WHERE r.id=$1 AND a.team_id=$2 FOR UPDATE OF r`,[id,u.team_id]);
     ensure(item,'Отчёт не найден',404);
     if(!item.reviewed){
       await tx.query('UPDATE settlements SET reviewed=true,reviewed_by=$1 WHERE id=$2',[u.id,id]);
+      if(config.sheets?.enabled&&u.team_id===config.sheets.teamId)
+        await queueSheetExport(tx,{id:item.shift_id,date:item.date,vehicle_id:item.vehicle_id},item.driver_name,item);
       await audit(tx,u,'settlement.reviewed',id);
     }
     return {ok:true};

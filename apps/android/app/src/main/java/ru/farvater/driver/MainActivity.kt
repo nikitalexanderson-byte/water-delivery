@@ -188,27 +188,39 @@ private fun DriverWorkspace(model: DriverModel) {
     val locked = model.busy || model.offline || model.pending != null
     val stop = day?.stops?.find { it.id == detail }
     val today = model.date == model.today
-    val active = day?.trips?.firstOrNull { today && it.status == "active" }
+    val availableDate = today || model.date == model.tomorrow
+    val route = day?.trips?.firstOrNull { availableDate && it.status != "returned" }
     val upcoming = day?.stops.orEmpty().filter { !it.onSite && it.status == "assigned" }
-    val recommendationTrip = active?.takeIf { trip -> upcoming.any { it.tripId == trip.id } }
+    val routeStops = upcoming.filter { it.tripId == route?.id }
+    val recommendationTrip = route?.takeIf { routeStops.isNotEmpty() }
     val routeVersions = upcoming.map { it.id to it.version }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var recommendationRefresh by remember { mutableIntStateOf(0) }
     var recommendation by remember(recommendationTrip?.id, recommendationTrip?.stockRevision, routeVersions, recommendationRefresh) {
         mutableStateOf<NextDelivery?>(null)
     }
-    LaunchedEffect(recommendationTrip?.id, recommendationTrip?.stockRevision, routeVersions, recommendationRefresh, model.offline) {
+    LaunchedEffect(recommendationTrip?.id, recommendationTrip?.stockRevision, routeVersions, recommendationRefresh,
+        model.offline, tab, lifecycle) {
         val tripId = recommendationTrip?.id ?: return@LaunchedEffect
-        recommendation = if (model.offline) NextDelivery(reason = "Для расчёта нужна связь с сервером.")
-        else try {
-            model.nextDelivery(tripId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            NextDelivery(reason = "Не удалось рассчитать маршрут. Обновите подсказку.")
+        if (tab != Tab.Shift && tab != Tab.Route) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            do {
+                if (!model.busy || recommendation == null) {
+                    recommendation = if (model.offline) NextDelivery(reason = "Для расчёта нужна связь с сервером.")
+                    else try {
+                        model.nextDelivery(tripId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        NextDelivery(reason = "Не удалось рассчитать маршрут. Обновите подсказку.")
+                    }
+                }
+                if (recommendationTrip.status != "active" || model.offline) break
+                delay(60_000)
+            } while (true)
         }
     }
     val activeStopTrip = stop?.let { day.activeStopTrip(it, today) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val orderSnackbar = remember { SnackbarHostState() }
     LaunchedEffect(model, orderSnackbar, model.orderPopups) {
         if (!model.orderPopups) {
@@ -237,6 +249,18 @@ private fun DriverWorkspace(model: DriverModel) {
         form = kind
         objectId = id
         model.dismissMessage()
+    }
+    fun applyFirstStop(stop: Stop) {
+        model.write("trips/${stop.tripId}/route-order", json("order_id" to stop.id, "version" to stop.version),
+            "Маршрут перестроен") {
+            form = ""
+            recommendationRefresh++
+        }
+    }
+    val routeRecommendation: @Composable (Int) -> Unit = { tripId ->
+        if (recommendationTrip?.id == tripId)
+            NextDeliveryCard(routeStops, recommendationTrip.status == "active", recommendation, locked,
+                { recommendationRefresh++ }, { open("first-stop", tripId) }, ::applyFirstStop) { detail = it }
     }
     fun afterDelivery(id: Int) {
         if (tab != Tab.Orders) tab = Tab.Shift
@@ -403,14 +427,10 @@ private fun DriverWorkspace(model: DriverModel) {
                         tab == Tab.Account -> AccountView(model) { open("password", 0) }
                         tab == Tab.Orders -> OrdersView(day) { detail = it }
                         tab == Tab.Shift -> ShiftView(model, day, next, locked, ::runNext) {
-                            if (day != null && recommendationTrip != null)
-                                NextDeliveryCard(day, recommendationTrip.id, recommendation, { recommendationRefresh++ }) { detail = it }
+                            recommendationTrip?.let { routeRecommendation(it.id) }
                         }
                         tab == Tab.Route -> RouteView(day, next, model.mapBase, model.roads, today, locked,
-                            run = ::runNext, recommendation = { tripId ->
-                                if (day != null && recommendationTrip?.id == tripId)
-                                    NextDeliveryCard(day, tripId, recommendation, { recommendationRefresh++ }) { detail = it }
-                            }) { detail = it }
+                            run = ::runNext, recommendation = routeRecommendation) { detail = it }
                         else -> InventoryView(day, today, locked) { open("new_sale", it) }
                     }
                     Spacer(Modifier.height(2.dp))
@@ -451,6 +471,7 @@ private fun DriverWorkspace(model: DriverModel) {
             }
         }
         "password" -> PasswordDialog(dismiss, !model.busy, serverError, model::changePassword)
+        "first-stop" -> FirstStopDialog(upcoming.filter { it.tripId == objectId }, !locked, serverError, dismiss, ::applyFirstStop)
         "pump-sale" -> PumpSaleDialog(day?.pumpPrice, dismiss, !locked, serverError) { body ->
             model.write("trips/$objectId/pump-sale", body, "Продажа помпы записана в смену", saved)
         }

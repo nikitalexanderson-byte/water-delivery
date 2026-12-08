@@ -169,7 +169,8 @@ function Workspace({session,exit,theme,toggle}) {
   {day&&tab==='orders'&&<Journal day={day} driver={driver} operator={user.role==='operator'}
     onOpen={id=>setDialog({kind:'order',id})} onRoutes={()=>navigate(driver?'atlas':'routes')}/>}
   {day&&config&&tab==='shift'&&user.role==='driver'&&<DriverShift key={date} day={day} date={date}
-    config={config} get={get} onMap={()=>navigate('atlas')} onOpen={openOrder} open={openDriverAction}/>}
+    config={config} get={get} send={send} reload={reloadDriverDay}
+    onMap={()=>navigate('atlas')} onOpen={openOrder} open={openDriverAction}/>}
   {day&&tab==='customers'&&editable&&<Customers get={get} onRepeat={previous=>setDialog({kind:'new',previous})}/>}
   {day&&tab==='routes'&&<Dispatch key={date} day={day} date={date} config={config} canPlan={canPlan} get={get} send={send} refresh={refresh} onOpen={openOrder} onEdit={editable?editOrder:undefined}
     onCorrectStock={(trip,shift)=>setDialog({kind:'stock-correction',trip,shift})}/>}

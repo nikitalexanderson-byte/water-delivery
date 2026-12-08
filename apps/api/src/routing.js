@@ -94,12 +94,12 @@ function schedule(shift, trips, rules, map, nowMin, checkLimits = true) {
         if (issue) return { issue };
       }
       bottles += order.water;
-      const leg = Math.ceil(map.travelMinutes(previous, order) * rules.trafficFactor);
+      const leg = Math.ceil(map.travelMinutes(previous, order, trip) * rules.trafficFactor);
       driving += leg;
       const eta = Math.max(time + leg, order.window_start);
       time = eta + serviceTime(order, shift, rules);
       if (validate && time > order.window_end) {
-        return { issue: 'Не хватает времени на доставку внутри окна клиента' };
+        return { issue:'Не хватает времени на доставку внутри окна клиента', order_id:order.id };
       }
       position++;
       while (fixedPositions?.has(position)) position++;
@@ -112,7 +112,7 @@ function schedule(shift, trips, rules, map, nowMin, checkLimits = true) {
     if(!active&&validate&&trip.approved_load&&ordersOutsideLoad(trip.stops,trip.approved_load).length){
       return {issue:'В рейсе недостаточно воды по согласованной загрузке'};
     }
-    const returnLeg = Math.ceil(map.travelMinutes(previous, BASE) * rules.trafficFactor);
+    const returnLeg = Math.ceil(map.travelMinutes(previous, BASE, trip) * rules.trafficFactor);
     driving += returnLeg;
     available = time + returnLeg;
     finish = available;
@@ -138,29 +138,68 @@ export function retimeShift(options) {
   return shiftSchedule({ ...options, checkLimits: false }).timetable;
 }
 
-export function recommendNextDelivery({shift,trips,trip,origin,nowMin,settings,map}){
-  const stops=trip.stops;
+function nearestSequence(first,rest,trip,shift,rules,nowMin,minutesTo){
+  const stops=[first];
+  let current=first;
+  let time=Math.max(nowMin,trip.actual_start??shift.start_min)+minutesTo(null,first);
+  const remaining=[...rest];
+  while(remaining.length){
+    time=Math.max(time,current.window_start)+serviceTime(current,shift,rules);
+    let best=0;
+    let earliest=Infinity;
+    for(const [index,stop] of remaining.entries()){
+      const arrival=Math.max(time+minutesTo(current,stop),stop.window_start);
+      if(arrival<earliest){best=index;earliest=arrival;}
+    }
+    [current]=remaining.splice(best,1);
+    time=earliest;
+    stops.push(current);
+  }
+  return stops;
+}
+
+export function recommendNextDelivery({shift,trips,trip,origin,nowMin,settings,map,firstOrderId,available=()=>true}){
+  const stops=trip.stops.filter(order=>!completed(order));
   const rules={...demoRoutingDefaults,...settings};
-  const minutesTo=stop=>Math.ceil(map.travelMinutes(origin,stop)*rules.trafficFactor);
-  const candidates=stops.map(stop=>({stop,minutes:minutesTo(stop)}))
+  const active=trip.status==='active';
+  const history=trip.stops.filter(completed);
+  const minutesTo=(from,to)=>Math.ceil(map.travelMinutes(from,to,trip)*rules.trafficFactor);
+  const candidates=stops.filter(stop=>firstOrderId!=null?stop.id===firstOrderId:available(stop))
+    .map(stop=>({stop,minutes:minutesTo(origin,stop)}))
     .filter(({minutes})=>Number.isFinite(minutes))
     .sort((a,b)=>Math.max(nowMin+a.minutes,a.stop.window_start)-Math.max(nowMin+b.minutes,b.stop.window_start)
       ||a.minutes-b.minutes||a.stop.position-b.stop.position);
-  const stock=new Map(trip.stock_items.map(item=>[item.product_id,item.water_left]));
+  const stock=new Map((trip.stock_items??[]).map(item=>[item.product_id,item.water_left]));
+  const run=route=>{
+    const revised={...trip,extended:active,live_origin:origin,stops:[...history,...route]};
+    return schedule(shift,trips.map(row=>row.id===trip.id?revised:row),rules,map,nowMin);
+  };
   let reason;
   for(const {stop,minutes} of candidates){
-    if(!stop.items.length||stop.items.some(item=>item.water>(stock.get(item.product_id)??0))){
-      reason??='Для ближайшей точки недостаточно товара на борту.';
+    if(active&&(!stop.items?.length||stop.items.some(item=>item.water>(stock.get(item.product_id)??0)))){
+      reason??='Для этой точки недостаточно товара на борту.';
       continue;
     }
-    const revised={...trip,extended:true,live_origin:origin,stops:[stop,...stops.filter(order=>order.id!==stop.id)]};
-    const result=schedule(shift,trips.map(row=>row.id===trip.id?revised:row),rules,map,nowMin);
-    if(result.issue){
-      reason??=result.issue+'.';
+    const rest=stops.filter(order=>order.id!==stop.id);
+    const byWindow=[...rest].sort((a,b)=>a.window_end-b.window_end||a.window_start-b.window_start||a.position-b.position);
+    const variants=[[stop,...rest],[stop,...byWindow],nearestSequence(stop,rest,trip,shift,rules,nowMin,
+      (from,to)=>minutesTo(from??origin,to))];
+    let best=null;
+    let issue;
+    for(const variant of variants){
+      const plan=run(variant);
+      if(plan.issue){
+        issue??=plan.order_id?plan.issue+' по заказу №'+plan.order_id:plan.issue;
+        continue;
+      }
+      if(!best||plan.finish<best.finish||(plan.finish===best.finish&&plan.driving<best.driving))best=plan;
+    }
+    if(!best){
+      reason??=issue+'.';
       continue;
     }
-    const {eta}=result.timetable.find(row=>row.number===trip.number).stops[0];
-    return {order_id:stop.id,version:stop.version,minutes,eta,reason:reason??null};
+    const {eta}=best.timetable.find(row=>row.number===trip.number).stops[0];
+    return {order_id:stop.id,version:stop.version,minutes,eta,reason:reason??null,timetable:best.timetable};
   }
   return {reason:reason??'Между точками не найден автомобильный маршрут.'};
 }

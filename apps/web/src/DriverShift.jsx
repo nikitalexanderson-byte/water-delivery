@@ -414,13 +414,21 @@ export function DriverStopActions({order,trip,products,today,open}) {
   </div>;
 }
 
-function DriverNextDelivery({trip,orders,get,onOpen}) {
+function DriverNextDelivery({trip,orders,get,send,reload,onOpen}) {
   const [revision,setRevision]=useState(0);
+  const [chosen,setChosen]=useState('');
+  const [notice,setNotice]=useState('');
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const pending=useRef(null);
+  const stops=orders.filter(o=>o.trip_id===trip.id&&o.status==='assigned'&&o.origin!=='on_site')
+    .sort((a,b)=>a.position-b.position);
   const signature=JSON.stringify([trip.stock_revision,orders.filter(o=>o.status==='assigned'&&o.origin!=='on_site')
     .map(o=>[o.id,o.version])]);
   const requestKey=signature+':'+revision;
   const [snapshot,setSnapshot]=useState(null);
   const result=snapshot?.key===requestKey?snapshot.result:null;
+  const first=stops.find(o=>String(o.id)===chosen)??stops[0];
   useEffect(()=>{
     const controller=new AbortController();
     get('/trips/'+trip.id+'/next-delivery',controller.signal).then(result=>{
@@ -431,23 +439,59 @@ function DriverNextDelivery({trip,orders,get,onOpen}) {
     });
     return ()=>controller.abort();
   },[trip.id,requestKey,get]);
-  const stop=orders.find(o=>o.id===result?.order_id&&o.version===result.version&&o.trip_id===trip.id&&o.status==='assigned');
+  useEffect(()=>{
+    if(trip.status!=='active')return;
+    const timer=setInterval(()=>{if(!document.hidden)setRevision(v=>v+1);},60000);
+    return ()=>clearInterval(timer);
+  },[trip.status]);
+  const stop=stops.find(o=>o.id===result?.order_id&&o.version===result.version);
   const from={live:'от вашего местоположения',last_stop:'от последней точки',base:'от базы'}[result?.origin];
+  async function apply(order){
+    if(!order||busy)return;
+    const signature=order.id+':'+order.version;
+    if(pending.current?.signature!==signature)pending.current={signature,key:crypto.randomUUID()};
+    setBusy(true);setNotice('');setError('');
+    try{
+      await send('/trips/'+trip.id+'/route-order',{order_id:order.id,version:order.version},'POST',pending.current.key);
+      await reload();
+      pending.current=null;
+      setNotice('Маршрут перестроен.');
+      setRevision(v=>v+1);
+    }catch(err){setError(err.message);}
+    finally{setBusy(false);}
+  }
   return <section className="panel driver-panel">
-    <h2>Ближайшая доступная доставка</h2>
+    <h2>{trip.status==='active'?'Ближайшая доступная доставка':'Первая точка маршрута'}</h2>
     <div aria-live="polite">
       {!result?<p className="sub">Считаем время в пути…</p>:stop?<>
         <button className="link-button" onClick={()=>onOpen(stop.id)}>{stop.address} · №{stop.id}</button>
         <p className="sub">{result.estimated?'Оценка':'По дорогам'} {from} · {result.minutes} мин в пути · доставка с {minuteText(result.eta)}</p>
         {result.reason&&<p className="sub">{result.reason}</p>}
-        <StopNavigation address={stop.address} lat={stop.latitude} lon={stop.longitude} label="Поехать сюда"/>
+        <div className="actions">
+          {trip.status==='active'&&stop.id===stops[0]?.id&&<StopNavigation address={stop.address} lat={stop.latitude} lon={stop.longitude} label="Поехать сюда"/>}
+          <button disabled={busy} onClick={()=>apply(stop)}>Перестроить маршрут с этой точки</button>
+        </div>
       </>:<p className="sub">{result.reason||'Обновите рейс, чтобы проверить оставшиеся точки.'}</p>}
     </div>
+    {result?.missing_points?.length>0&&<p className="sub">
+      Уточните координаты для точек: {result.missing_points.slice(0,3).map(p=>p.address).join(', ')}
+      {result.missing_points.length>3&&' и ещё '+(result.missing_points.length-3)}.
+    </p>}
+    <details><summary>Выбрать первую точку</summary>
+      <form className="actions" onSubmit={e=>{e.preventDefault();apply(first);}}>
+        <Field label="Первая точка"><select value={first?.id??''} disabled={busy} onChange={e=>setChosen(e.target.value)}>
+          {stops.map(o=><option key={o.id} value={o.id}>№{o.id} · {o.address} · {minuteText(o.window_start)}–{minuteText(o.window_end)}</option>)}
+        </select></Field>
+        <button className="primary" disabled={busy||!first||stops.some(o=>o.arrived_at)}>Перестроить маршрут</button>
+      </form>
+    </details>
+    {notice&&<p className="success" role="status">{notice}</p>}
+    {error&&<p className="error" role="alert">{error}</p>}
     <div className="actions"><button disabled={!result} onClick={()=>setRevision(v=>v+1)}>Обновить подсказку</button></div>
   </section>;
 }
 
-export function DriverShift({day,date,config,get,onOpen,onMap,open}) {
+export function DriverShift({day,date,config,get,send,reload,onOpen,onMap,open}) {
   const [selected,setSelected] = useState(null);
   const shift = day.shifts.find(s=>s.id===selected)??day.shifts[0];
   if (!shift) return <section className="panel"><Empty title="Смена на эту дату не назначена"
@@ -460,6 +504,9 @@ export function DriverShift({day,date,config,get,onOpen,onMap,open}) {
   const activeStops = day.orders.filter(o=>o.trip_id===active?.id&&o.status==='assigned'&&o.origin!=='on_site').sort((a,b)=>a.position-b.position);
   const next=activeStops[0];
   const today = date===config.today;
+  const route=trips.find(t=>t.status!=='returned');
+  const showRoute=(today||date===config.tomorrow)&&shift.published&&route&&
+    day.orders.some(o=>o.trip_id===route.id&&o.status==='assigned'&&o.origin!=='on_site');
 
   return <div className="driver-work">
     <section className="panel driver-panel"><header className="trip-head"><div><h2>{shift.vehicle_name}</h2>
@@ -485,8 +532,8 @@ export function DriverShift({day,date,config,get,onOpen,onMap,open}) {
       {!trips.length&&shift.status==='confirmed'&&<p className="sub">После назначения куратором рейс появится здесь.</p>}
     </section>
 
-    {today&&active&&activeStops.length>0&&<DriverNextDelivery key={active.id} trip={active}
-      orders={day.orders.filter(o=>o.shift_id===shift.id)} get={get} onOpen={onOpen}/>}
+    {showRoute&&<DriverNextDelivery key={route.id} trip={route}
+      orders={day.orders.filter(o=>o.shift_id===shift.id)} get={get} send={send} reload={reload} onOpen={onOpen}/>}
     <MallWaterSales shift={shift}/>
     {trips.map(trip=>{
       const visits=day.orders.filter(o=>o.trip_id===trip.id&&o.status!=='cancelled');

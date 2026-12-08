@@ -1,7 +1,7 @@
 import {one,rows} from './db.js';
 import {rescheduleFailed} from './outcomes.js';
 import {ensure} from './auth.js';
-import {dayView,audit} from './day.js';
+import {dayView,audit,routePublished} from './day.js';
 import {calendar} from './config.js';
 import {planOrders,shiftSchedule} from './routing.js';
 import {orderLines,saveLines} from './products.js';
@@ -57,7 +57,8 @@ async function routeTrips(tx,trips,orders,locations=[]){
   const active=trips.filter(trip=>trip.status==='active').map(trip=>trip.id);
   const last=active.length?await rows(tx,`SELECT DISTINCT ON (o.trip_id) o.trip_id,o.longitude,o.latitude
     FROM orders o JOIN audit a ON a.entity_id=o.id AND a.event IN ('order.delivered','order.failed')
-    WHERE o.trip_id=ANY($1::int[]) ORDER BY o.trip_id,a.id DESC`,[active]):[];
+    WHERE o.trip_id=ANY($1::int[]) AND o.latitude IS NOT NULL AND o.longitude IS NOT NULL
+    ORDER BY o.trip_id,a.id DESC`,[active]):[];
   const origins=new Map(locations.filter(point=>!point.stale&&point.accuracy<=100)
     .map(point=>[point.trip_id,{latitude:point.lat,longitude:point.lon}]));
   return trips.map(trip=>({...trip,last_visit:last.find(visit=>visit.trip_id===trip.id),live_origin:origins.get(trip.id),
@@ -147,16 +148,27 @@ export async function suggestAssignments(tx,user,date,config,now){
 
 export async function nextDeliveryContext(tx,user,id,config,now){
   const {today,minute}=calendar(config,now);
-  const day=await dayView(tx,user,today,config,now,{includeCustomers:false});
-  const active=day.trips.find(t=>t.id===id&&t.status==='active');
-  ensure(active,'Активный рейс не найден',404);
-  const shift=day.shifts.find(s=>s.id===active.shift_id);
-  const routes=day.trips.filter(t=>t.shift_id===shift.id&&t.number>=active.number);
-  const locations=await currentLocations(tx,user,today,now);
+  const assigned=await one(tx,`SELECT s.date::text AS date FROM trips t JOIN shifts s ON s.id=t.shift_id
+    JOIN accounts a ON a.id=s.driver_id WHERE t.id=$1 AND a.id=$2 AND a.team_id=$3
+    AND t.status IN ('active','planned')`,[id,user.id,user.team_id]);
+  ensure(assigned&&assigned.date>=today&&routePublished(assigned.date,config,now),'Доступный рейс не найден',404);
+  const day=await dayView(tx,user,assigned.date,config,now,{includeCustomers:false});
+  const current=day.trips.find(t=>t.id===id);
+  const shift=day.shifts.find(s=>s.id===current?.shift_id);
+  ensure(shift,'Доступный рейс не найден',404);
+  const scheduled=day.trips.filter(t=>t.shift_id===shift.id&&t.status!=='returned');
+  ensure(scheduled[0]?.id===id,'Сначала завершите предыдущий рейс');
+  const routes=day.trips.filter(t=>t.shift_id===shift.id);
+  const locations=current.status==='active'?await currentLocations(tx,user,assigned.date,now):[];
   const trips=(await routeTrips(tx,routes,day.orders,locations)).map(t=>({...t,
-    stops:t.stops.filter(order=>order.status==='assigned').sort((a,b)=>a.position-b.position||a.id-b.id)}));
+    stops:t.stops.filter(o=>['assigned','delivered','failed'].includes(o.status)).sort((a,b)=>a.position-b.position||a.id-b.id)}));
   const trip=trips.find(t=>t.id===id);
-  return {shift,trips,trip,nowMin:minute};
+  return {shift,trips,trip,nowMin:assigned.date===today?minute:0};
+}
+
+export async function saveDriverRoute(tx,user,{trips,trip},plan,config){
+  await persistPlans(tx,trips,plan.timetable,config);
+  await audit(tx,user,'trip.reordered',trip.id,{first_order:plan.order_id});
 }
 
 export async function allocate(tx,user,input,config,now){

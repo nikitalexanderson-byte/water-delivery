@@ -25,7 +25,9 @@ test('Ближайшая доступная доставка учитывает 
     return recommendNextDelivery({shift:shift(1),trips:[trip],trip,origin,nowMin:600,settings,map});
   };
   const stock=[{product_id:19,water_left:5},{product_id:5,water_left:5}];
-  assert.deepEqual(pick([first,nearby],stock),{order_id:2,version:5,minutes:4,eta:604,reason:null});
+  const result=pick([first,nearby],stock);
+  assert.deepEqual([result.order_id,result.version,result.minutes,result.eta,result.reason],[2,5,4,604,null]);
+  assert.deepEqual(ids(result.timetable[0]),[2,1]);
   const urgent=pick([{...first,window_end:619},nearby],stock);
   assert.equal(urgent.order_id,1);
   assert.match(urgent.reason,/внутри окна клиента/);
@@ -33,6 +35,24 @@ test('Ближайшая доступная доставка учитывает 
   assert.equal(unavailable.order_id,1);
   assert.match(unavailable.reason,/недостаточно товара/);
   assert.equal(first.position,1);
+});
+
+test('Первая точка задаётся вручную, остальные идут в безопасном порядке, номера истории сохраняются',()=>{
+  const origin={id:0};
+  const items=[{product_id:1,water:5}];
+  const stops=[
+    order(1,{position:1,status:'delivered',items}),
+    order(2,{position:2,items}),
+    order(3,{position:3,window_end:620,items}),
+    order(4,{position:4,items}),
+  ];
+  const duration=new Map([['0:4',2],['4:3',2],['3:2',2]]);
+  const map={travelMinutes:(a,b)=>duration.get((a?.id??0)+':'+(b?.id??0))??12};
+  const trip={id:5,number:1,status:'active',actual_start:480,stops,stock_items:[{product_id:1,water_left:15}]};
+  const plan=recommendNextDelivery({shift:shift(1),trips:[trip],trip,origin,map,nowMin:600,settings,firstOrderId:4});
+  assert.equal(plan.order_id,4);
+  assert.deepEqual(plan.timetable[0].stops.map(s=>[s.order_id,s.position]),[[4,2],[3,3],[2,4]]);
+  assert.deepEqual(trip.stops.map(s=>s.id),[1,2,3,4]);
 });
 
 test('Заказ после 18:00 получает водитель, успевающий обслужить точку и вернуться', () => {

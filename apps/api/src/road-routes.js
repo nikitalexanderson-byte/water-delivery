@@ -73,7 +73,7 @@ function readTable(data,points,snapMeters){
 // Очередь и кэш общие для всех рейсов одного API-процесса. Ключ — только
 // координаты в порядке обхода. Идентификаторы заказов подставляются после чтения.
 export function createRoadRouter(settings,{fetchImpl=fetch,now=Date.now,sleep=wait}={}){
-  const cache=new Map(),pending=new Map(),legTimes=new Map();
+  const cache=new Map(),pending=new Map(),legTimes=new Map(),tables=new Map();
   let tail=Promise.resolve(),queued=0,nextRequest=0,recoverAt=0,cachedPoints=0;
   function forget(key){
     const old=cache.get(key);
@@ -178,11 +178,18 @@ export function createRoadRouter(settings,{fetchImpl=fetch,now=Date.now,sleep=wa
     }
   }
   route.durationMatrix=async(points)=>{
-    if(!settings.enabled||points.length>50)return null;
+    if(!settings.enabled||points.length<2||points.length>50)return null;
     const locations=points.map(p=>[p.longitude,p.latitude]);
     if(locations.some(p=>!coord(p)))return null;
     try{
-      const matrix=await enqueue(locations,true);
+      const key=JSON.stringify(locations);
+      let entry=tables.get(key);
+      if(!entry||entry.until<=now()){
+        if(tables.size>=32)tables.delete(tables.keys().next().value);
+        entry={until:now()+60_000,result:enqueue(locations,true)};
+        tables.set(key,entry);
+      }
+      const matrix=await entry.result;
       const index=new Map(points.map((point,i)=>[point,i]));
       return {travelMinutes:(from,to)=>matrix[index.get(from)][index.get(to)]};
     }catch(error){

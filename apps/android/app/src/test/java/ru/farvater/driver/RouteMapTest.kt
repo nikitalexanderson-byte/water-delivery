@@ -85,6 +85,10 @@ class RouteMapTest {
             "54.123,38.456~55.111,37.222~54.123,38.456",
             yandexRoutes(configured, stops).single().url.substringAfter("rtext="),
         )
+        assertEquals(
+            "~55.111,37.222~54.123,38.456",
+            yandexRoutes(configured, stops, fromCurrent = true).single().url.substringAfter("rtext="),
+        )
         val incomplete = mapPayload(routes, null, null, configured.copy(lon = null), false)
         assertTrue(incomplete.getJSONObject("base").isNull("lat"))
         assertTrue(incomplete.getJSONObject("base").isNull("lon"))
