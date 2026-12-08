@@ -4,7 +4,7 @@ import java.net.URI
 import java.time.LocalDate
 import java.util.Base64
 
-internal fun isOfficeRole(role: String) = role in setOf("manager", "dispatcher", "operator")
+internal fun isOfficeRole(role: String) = role in setOf("manager", "dispatcher", "operator", "receiver")
 
 internal const val OFFICE_ENTRY = "/__farvater_android/session"
 internal const val OFFICE_EXIT = "/__farvater_android/signed-out"

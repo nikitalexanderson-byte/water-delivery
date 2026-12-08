@@ -24,7 +24,7 @@ async function registrationForm(page,name,role){
   await page.getByLabel('Повторите пароль').fill('farvater-test-only-19');
 }
 
-test('администратор выдаёт коды на обе роли и видит журнал, сотрудники регистрируются на телефоне',async({page,browser,baseURL,request})=>{
+test('администратор выдаёт коды на три рабочие роли, сотрудники входят в свои кабинеты на телефоне',async({page,browser,baseURL,request})=>{
   await page.goto('/');
   await page.getByLabel('Электронная почта').fill('manager@farvater.test');
   await page.getByLabel('Пароль',{exact:true}).fill('e2e-farvater-local');
@@ -33,7 +33,7 @@ test('администратор выдаёт коды на обе роли и �
   await page.getByRole('button',{name:'Команда',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Команда'});
   await expect(dialog).toContainText('Администратор');
-  await expect(dialog.getByLabel('Роль нового сотрудника').locator('option')).toHaveText(['Экспедитор','Оператор']);
+  await expect(dialog.getByLabel('Роль нового сотрудника').locator('option')).toHaveText(['Экспедитор','Оператор','Приёмщик']);
   await dialog.getByRole('button',{name:'Создать приглашение'}).click();
   const field=dialog.getByLabel('Одноразовый код');
   await expect(field).toHaveValue(/^[a-f0-9]{32}$/);
@@ -70,11 +70,30 @@ test('администратор выдаёт коды на обе роли и �
     await expect(operator.getByRole('button',{name:'Маршруты',exact:true})).toBeVisible();
     await operator.getByRole('button',{name:'Команда',exact:true}).click();
     await expect(operator.getByRole('button',{name:'Журнал работы'})).toHaveCount(0);
+
+    await dialog.getByLabel('Роль нового сотрудника').selectOption('receiver');
+    await dialog.getByRole('button',{name:'Создать приглашение'}).click();
+    await expect(field).toHaveValue(/^[a-f0-9]{32}$/);
+    const receiver=await mobile.newPage();
+    await registrationForm(receiver,'Приёмщик учебной команды','Приёмщик');
+    const email=await receiver.getByLabel('Электронная почта').inputValue();
+    await receiver.getByLabel('Код приглашения').fill(await field.inputValue());
+    await receiver.getByRole('button',{name:'Зарегистрироваться'}).click();
+    await expect(receiver.getByRole('heading',{name:'Приёмка смен'})).toBeVisible();
+    await expect(receiver.getByRole('button',{name:'Приёмка',exact:true})).toBeVisible();
+    await expect(receiver.getByRole('button',{name:'Заказы',exact:true})).toHaveCount(0);
+    await receiver.getByRole('button',{name:'Профиль',exact:true}).click();
+    await receiver.getByRole('button',{name:'Выйти',exact:true}).click();
+    await receiver.getByLabel('Электронная почта').fill(email);
+    await receiver.getByLabel('Пароль',{exact:true}).fill('farvater-test-only-19');
+    await receiver.getByRole('button',{name:'Войти',exact:true}).click();
+    await expect(receiver.getByRole('heading',{name:'Приёмка смен'})).toBeVisible();
   }finally{await mobile.close();}
   await dialog.getByRole('button',{name:'Закрыть окно'}).click();
   await page.getByRole('button',{name:'Команда',exact:true}).click();
   await expect(dialog).toContainText('Экспедитор учебной команды');
   await expect(dialog).toContainText('Оператор учебной команды');
+  await expect(dialog).toContainText('Приёмщик учебной команды');
   await expect(dialog.getByLabel('Одноразовый код')).toHaveCount(0);
   const config=await (await request.get('/api/config')).json();
   const {token}=await (await request.post('/api/login',{data:{email:'operator@farvater.test',password:'e2e-farvater-local'}})).json();

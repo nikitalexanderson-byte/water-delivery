@@ -18,14 +18,14 @@ export function sheetsConfiguration(env=process.env){
   return {enabled:true,id,email,pem:pem.replace(/\\n/g,'\n'),title,teamId};
 }
 
-export async function queueSheetExport(tx,shift,user,report){
+export async function queueSheetExport(tx,shift,driverName,report){
   const details=await one(tx,`SELECT v.name,
     (SELECT count(*)::int FROM trips WHERE shift_id=$1) AS trips,
     (SELECT count(DISTINCT CASE WHEN o.origin='on_site' THEN COALESCE(o.source_order_id,o.id) ELSE o.id END)::int
        FROM orders o JOIN trips t ON t.id=o.trip_id WHERE t.shift_id=$1 AND o.status='delivered' AND o.category='retail') AS retail
     FROM vehicles v WHERE v.id=$2`,[shift.id,shift.vehicle_id]);
   const e=report.expected,a=report.actual;
-  const row=[report.id,shift.date,shift.id,user.name,details.name,details.trips,details.retail,report.delivered_stops-details.retail,
+  const row=[report.id,shift.date,shift.id,driverName,details.name,details.trips,details.retail,report.delivered_stops-details.retail,
     report.delivered_water,report.sold_shells,e.water,a.water,e.empty,a.empty,e.cash/100,a.cash/100,e.bank/100,a.bank/100,
     Number(report.unpaid)/100,Number(report.earnings)/100,report.loader_minutes/60,report.matched?'Отчёт совпал':'Отчёт не совпал'];
   await tx.query('INSERT INTO sheet_exports(settlement_id,payload) VALUES($1,$2)',[report.id,JSON.stringify(row)]);

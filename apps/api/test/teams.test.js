@@ -9,7 +9,7 @@ import {passwordHash} from '../src/auth.js';
 import {exportOne} from '../src/sheets.js';
 import {expireLocations} from '../src/tracking.js';
 
-test('три роли, одноразовые приглашения и изолированный журнал работы команды',async t=>{
+test('Роли сотрудников, приёмка и изоляция доступа между командами',async t=>{
   const db=await database({memory:true});
   t.after(()=>db.close());
   const config={...configuration(),timezone:'Europe/Moscow',registrationEnabled:true,address:'База основной команды',lat:55.44,lon:37.52,
@@ -70,6 +70,15 @@ test('три роли, одноразовые приглашения и изол
   const teamA=await ok('/team',{token:a.token}),teamB=await ok('/team',{token:b.token});
   assert.deepEqual(teamA.members.map(x=>x.name),['alpha','driver','operator']);
   assert.deepEqual(teamB.members.map(x=>x.name),['beta','legacy']);
+  await post('/accounts',a.token,{...fields('receiver'),role:'receiver'});
+  const receiver=await post('/login',null,fields('receiver'));
+  assert.equal(receiver.user.role,'receiver');
+  const receiverInvite=await post('/team/invitations',b.token,{role:'receiver'});
+  const otherReceiver=await post('/register',null,{...fields('other-receiver'),role:'receiver',code:receiverInvite.code});
+  assert.equal((await request('/day?date='+date,{token:receiver.token})).status,403);
+  assert.equal((await request('/customers',{token:receiver.token})).status,403);
+  assert.equal((await request('/reception?date='+date,{token:operator.token})).status,403);
+  assert.deepEqual(await ok('/reception?date='+date,{token:receiver.token}),{shifts:[],trips:[],reports:[]});
   await ok('/team/base',{method:'PATCH',token:a.token,body:{address:'Подъезд к складу Альфа',lat:55.71,lon:37.6}});
   const otherBase=await post('/team/bases',a.token,{address:'Вторая площадка',lat:55.42,lon:37.25});
   assert.equal((await ok('/team/bases',{token:a.token})).bases.length,2);
@@ -119,10 +128,16 @@ test('три роли, одноразовые приглашения и изол
     assert.equal(locations[0].stale,false);
   }
   assert.deepEqual((await ok(positions,{token:b.token})).locations,[]);
+  assert.equal((await request(positions,{token:receiver.token})).status,403);
   await db.transaction(tx=>expireLocations(tx,new Date(Date.parse(fix.observed_at)+5*60_000)));
   assert.equal((await ok(positions,{token:a.token})).locations.length,1);
   await db.transaction(tx=>expireLocations(tx,new Date(Date.parse(fix.observed_at)+6*60_000)));
   assert.deepEqual((await ok(positions,{token:a.token})).locations,[]);
+  await post(position,driver.token,{...fix,lat:55.61,age_ms:400,observed_at:'2020-01-01T00:00:00Z'});
+  const recent=(await ok(positions,{token:operator.token})).locations[0];
+  assert.equal(recent.lat,55.61);
+  assert.equal(Date.parse(recent.observed_at),Date.parse(fix.observed_at)-400);
+  assert.equal(recent.stale,false);
   await post(position,driver.token,fix);
   await post(position,driver.token,{stop:true});
   assert.deepEqual((await ok(positions,{token:a.token})).locations,[]);
@@ -145,8 +160,18 @@ test('три роли, одноразовые приглашения и изол
   await post('/team/bases/active',a.token,otherBase);
   assert.equal((await ok('/config',{token:a.token})).base_lat,55.42);
   assert.equal((await ok('/day?date='+today,{token:a.token})).trips[0].base_lat,55.71);
-  const report=await post('/shifts/'+shift.id+'/settle',driver.token,{water:0,empty:2,cash:70000,bank:0,loader_minutes:60});
+  const queue='/reception?date='+today;
+  const payload={water:0,empty:2,cash:70000,bank:0,loader_minutes:60};
+  assert.deepEqual((await ok(queue,{token:receiver.token})).shifts.map(s=>s.id),[shift.id]);
+  assert.deepEqual((await ok(queue,{token:otherReceiver.token})).shifts,[]);
+  assert.equal((await request('/shifts/'+shift.id+'/settle',{method:'POST',token:otherReceiver.token,body:payload})).status,404);
+  const report=await post('/shifts/'+shift.id+'/settle',receiver.token,payload);
   assert.equal(report.matched,true);
+  assert.equal(report.reviewed_by,receiver.user.id);
+  assert.equal(report.driver_name,'driver');
+  const received=await ok(queue,{token:receiver.token});
+  assert.deepEqual(received.shifts,[]);
+  assert.equal(received.reports[0].reviewer_name,'receiver');
   assert.equal(report.delivered_stops,1);
   assert.equal(Number(report.earnings),27000);
   assert.equal((await ok('/day?date='+today,{token:a.token})).reports[0].export_status,'pending');

@@ -156,7 +156,7 @@ export function Status({status}) {
   return <span className={'pill order-status '+style}><i aria-hidden="true"/>{orderStates[status]||status}</span>;
 }
 
-export function Journal({day,driver,onOpen,onRoutes}) {
+export function Journal({day,driver,operator,onOpen,onRoutes}) {
   const {orders,shifts}=day;
   const [query,setQuery]=useState('');
   const [filter,setFilter]=useState('');
@@ -164,13 +164,18 @@ export function Journal({day,driver,onOpen,onRoutes}) {
   const search=query.trim().toLocaleLowerCase('ru');
   const visible=orders.filter(o=>(!origin||o.origin===origin)&&(!filter||o.status===filter)&&(!search||
     [o.name,o.address,o.phone,String(o.id)].some(v=>String(v||'').toLocaleLowerCase('ru').includes(search))));
+  const processed=o=>['delivered','failed','cancelled'].includes(o.status);
+  const groups=[
+    ['Необработанные',visible.filter(o=>!processed(o))],
+    ['Обработанные',visible.filter(processed)],
+  ];
   const counts=Object.fromEntries(Object.keys(orderStates).map(s=>[s,orders.filter(o=>o.status===s).length]));
   const office=orders.filter(o=>o.origin==='office'&&o.status!=='cancelled');
   const progress=Object.fromEntries(['delivered','assigned','pending','failed'].map(status=>[status,office.filter(o=>o.status===status).length]));
-  const sales=day.sales_summary;
+  const sales=operator?null:day.sales_summary;
   const issues=orders.filter(o=>o.status==='failed'||(o.status==='pending'&&(o.reason||!o.address_verified)));
   return <>
-    <section className="order-overview" aria-label="Итоги за день">
+    <section className={'order-overview'+(operator?' operational':'')} aria-label="Итоги за день">
       <div className="progress-summary">
         <h2 className="stat-label">Доставлено по заказам</h2><strong>{progress.delivered}<small> / {office.length}</small></strong>
         <div className="completion-bar" role="img" aria-label={'Доставлено '+progress.delivered+' из '+office.length}>
@@ -208,14 +213,16 @@ export function Journal({day,driver,onOpen,onRoutes}) {
         <button key={key} aria-pressed={origin===key} onClick={()=>setOrigin(key)}>{title}</button>)}
     </div>
     {visible.length ? <div className="table-scroll"><table className="journal-table"><caption className="sr-only">Заказы за выбранный день</caption><thead><tr>{['Заказ','Клиент и адрес','Окно','Вода','Сумма','Статус'].map(s=><th key={s} scope="col">{s}</th>)}</tr></thead>
-    <tbody>{visible.map(o=><tr key={o.id}>
+    {groups.filter(([,items])=>items.length>0).map(([title,items])=><tbody key={title} aria-label={title}>
+    <tr className="journal-group"><th scope="rowgroup" colSpan="6">{title} <span>{items.length}</span></th></tr>
+    {items.map(o=><tr key={o.id}>
       <td><button className="order-id" onClick={()=>onOpen(o.id)} aria-label={'Открыть заказ №'+o.id}>№ {o.id}</button>{o.origin==='on_site'&&<small>Продажа на месте</small>}</td>
       <td><strong>{o.name}</strong><small>{o.address}</small></td><td className="nowrap" data-label="Окно">{minuteText(o.window_start)}–{minuteText(o.window_end)}</td>
       <td data-label="Вода"><span className="measure">{o.water} шт.</span></td>
       <td className="nowrap" data-label={driver&&o.payment_method==='bank'?'Оплата':'Сумма'}>
         {driver&&o.payment_method==='bank'?'Безнал':<span className="measure">{money(o.total)}</span>}
       </td><td><Status status={o.status}/></td>
-    </tr>)}</tbody></table></div>:<Empty title={orders.length?'Заказы не найдены':'Заказов на этот день пока нет'} detail={orders.length?'Измените поиск или выберите другой статус.':null}/>}
+    </tr>)}</tbody>)}</table></div>:<Empty title={orders.length?'Заказы не найдены':'Заказов на этот день пока нет'} detail={orders.length?'Измените поиск или выберите другой статус.':null}/>}
     </section>
     <aside className="journal-rail"><section className="panel issues-box"><header className="panel-head"><h2><Icon name="warn"/>На контроле <span>{issues.length}</span></h2></header>
       {issues.length?<ul>{issues.slice(0,4).map(o=><li key={o.id}><button onClick={()=>onOpen(o.id)}><strong>№ {o.id} · {o.name}</strong><small>{o.failure_reason||o.reason||'Адрес ожидает подтверждения'}</small></button></li>)}</ul>:<p className="sub rail-empty">Заказов с отмеченными проблемами нет.</p>}

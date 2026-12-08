@@ -8,6 +8,7 @@ const activityLabels={
   'order.rescheduled_after_failure':'Создана повторная доставка','order.cancel':'Заказ отменён',
   'order.arrived':'Экспедитор прибыл','order.delivered':'Доставка подтверждена',
   'order.failed':'Доставка не состоялась','order.on_site':'Продажа на месте',
+  'shift.settled':'Смена сдана','settlement.reviewed':'Приёмка подтверждена',
 };
 
 function ActivityList({get,timezone}){
@@ -25,11 +26,11 @@ function ActivityList({get,timezone}){
     setError('');setAttempt(n=>n+1);
   }}>Повторить</button></div>;
   if(!activity)return <p role="status">Загружаем журнал работы…</p>;
-  if(!activity.length)return <p className="sub">Действия появятся после создания, назначения или доставки заказов.</p>;
+  if(!activity.length)return <p className="sub">Здесь появятся действия сотрудников по заказам и приёмке смен.</p>;
   const date=new Intl.DateTimeFormat('ru-RU',{timeZone:timezone,dateStyle:'short',timeStyle:'short'});
   return <ol className="team-activity">{activity.map(event=><li key={event.id}>
-    <div><strong>{activityLabels[event.event]} · №{event.order_id}</strong>
-      <small>{event.actor_name} · {roleNames[event.actor_role]}{event.driver_name&&` → ${event.driver_name}`}</small></div>
+    <div><strong>{event.event==='shift.settled'&&event.actor_role==='receiver'?'Смена принята':activityLabels[event.event]} · №{event.order_id??event.entity_id}</strong>
+      <small>{event.actor_name} · {roleNames[event.actor_role]}{event.driver_name&&event.driver_name!==event.actor_name&&` → ${event.driver_name}`}</small></div>
     <time dateTime={event.created_at}>{date.format(new Date(event.created_at))}</time>
   </li>)}</ol>;
 }

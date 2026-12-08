@@ -63,7 +63,7 @@ internal fun DeliveryDialog(
             stop.items.forEachIndexed { index, item ->
                 Input("Выдано · ${item.name}", counts[index],
                     { value -> counts = ArrayList(counts).apply { set(index, value) } },
-                    hint = "По заказу · ${item.water} бут.", suffix = "бут.")
+                    hint = "По заказу · ${item.water} бут. по ${money(item.price)}", suffix = "бут.")
             }
             if (stop.shells > 0) Muted("По заказу новая тара · ${stop.shells} шт.")
             Choices(listOf("no" to "Новую тару не продавали", "yes" to "Продали новую тару"), shellSale) { shellSale = it }
@@ -76,6 +76,7 @@ internal fun DeliveryDialog(
             PairLine("Принято пустой тары", collected?.let { "$it шт." } ?: "—")
             PairLine("Стоимость новой тары", shellAmount?.let { money(it) } ?: "—")
             PairLine("Итого к оплате · " + if (stop.bank) "безналичные" else "наличные", if (valid) money(total) else "—")
+            Muted("Если с клиентом согласовали другую цену, попросите оператора изменить заказ перед подтверждением.")
             Choices(listOf("paid" to "Оплата подтверждена", "unpaid" to "Пока не оплачено"), paid) { paid = it }
         }
     }

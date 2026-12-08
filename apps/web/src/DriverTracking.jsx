@@ -20,10 +20,12 @@ export function useDriverTracking(tripId,send) {
       navigator.geolocation.getCurrentPosition(async ({coords,timestamp})=>{
         locating=false;
         if(!current()||document.hidden)return;
+        const age=Math.max(0,Math.round(Date.now()-timestamp));
+        if(!Number.isFinite(age)||age>45000){setStatus('Ждём свежие координаты устройства…');return;}
         const {latitude:lat,longitude:lon,accuracy,heading}=coords;
         const call=send('/trips/'+tripId+'/location',{lat,lon,accuracy,
           bearing:Number.isFinite(heading)&&heading>=0&&heading<360?heading:null,
-          observed_at:new Date(timestamp).toISOString()});
+          age_ms:age});
         pending.current=call;
         try{
           await call;
@@ -43,7 +45,7 @@ export function useDriverTracking(tripId,send) {
       },{enableHighAccuracy:true,maximumAge:0,timeout:10000});
     }
     sample();
-    const timer=setInterval(sample,15000);
+    const timer=setInterval(sample,8000);
     document.addEventListener('visibilitychange',sample);
     return ()=>{closed=true;clearInterval(timer);document.removeEventListener('visibilitychange',sample);};
   },[active,tripId,send]);

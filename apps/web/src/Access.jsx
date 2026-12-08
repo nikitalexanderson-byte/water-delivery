@@ -6,6 +6,7 @@ import './access.css';
 const registrationRoles={
   driver:{description:'Доставляю заказы и сдаю смену.',icon:'truck'},
   operator:{description:'Принимаю заказы и распределяю рейсы.',icon:'orders'},
+  receiver:{description:'Принимаю тару, остатки воды и деньги после рейсов.',icon:'report'},
 };
 
 const androidApk='/downloads/wayslate.apk';

@@ -14,10 +14,10 @@
   const actionKeys=['geo','scheme'];
   const txt=(tag,value,cls)=>{const el=document.createElement(tag);el.textContent=value;if(cls)el.className=cls;return el;};
   function fit(){
+    const tracked=mode==='geo'?(data.tracked??[]).filter(hasPoint).map(p=>[p.lat,p.lon]):[];
     if(data.picker && hasPoint(data.picked)){
       map.setView([data.picked.lat,data.picked.lon],16,{animate:false});
-    }else if(currentBounds.length||roadBounds.length){
-      const tracked=mode==='geo'?(data.tracked??[]).filter(hasPoint).map(p=>[p.lat,p.lon]):[];
+    }else if(currentBounds.length||roadBounds.length||tracked.length){
       map.fitBounds(L.latLngBounds([...currentBounds,...roadBounds,...tracked]),{padding:[36,32],maxZoom:mode==='geo'?16:2,animate:false});
     }else if(mode==='geo'){
       if(hasPoint(data.location))centreLocation();
@@ -238,8 +238,10 @@
     const selectionChanged=focus!==focusKey||next.focusRequest!==prev?.focusRequest;
     if(!force && focus && selectionChanged && !hasPoint(stops.find(s=>String(s.id)===focus)))chosenMode='scheme';
     const locate=hasPoint(next.location)&&(!hasPoint(prev?.location)||next.locationRequest!==prev?.locationRequest);
+    const following=next.followTripId&&next.tracked?.find(p=>String(p.trip_id)===next.followTripId&&hasPoint(p));
+    const startedFollowing=following&&next.followTripId!==prev?.followTripId;
     if(locate&&(prev||!next.preferScheme))chosenMode='geo';
-    const desired=next.picker||!stops.length?'geo':chosenMode||(next.preferScheme?'scheme':'geo');
+    const desired=next.picker||!stops.length||following?'geo':chosenMode||(next.preferScheme?'scheme':'geo');
     $('scheme').disabled=!stops.length;
     $('modes').hidden=Boolean(data.picker);
     $('pick-centre').hidden=!data.picker;
@@ -276,6 +278,11 @@
       if(marker){map.panTo(marker.getLatLng(),{animate:false});marker.openPopup();}
     }
     if(locate){followExtent=false;centreLocation();}
+    if(following){
+      followExtent=false;
+      if(startedFollowing||recreated)map.setView([following.lat,following.lon],16,{animate:false});
+      else if(prev.tracked!==next.tracked)map.panTo([following.lat,following.lon],{animate:false});
+    }
     focusKey=focus;
   }
   for(const key of actionKeys)$(key).onclick=()=>{chosenMode=key;render(data,true);};

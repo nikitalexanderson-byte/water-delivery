@@ -351,6 +351,7 @@ test('экспедитор видит пять точек без координ�
     await page.getByRole('button',{name:'Редактировать заказ №'+orders[0].id,exact:true}).click();
     await editor.getByText('Этаж, въезд и инструкции',{exact:true}).click();
     await editor.getByLabel('Инструкции экспедитору').fill('Новый вход с улицы');
+    await editor.getByLabel('За бутыль воды, ₽').fill('250');
     await editor.getByRole('button',{name:'Сохранить изменения'}).click();
     await expect(editor).toBeHidden();
     await worker.getByRole('button',{name:'Обновить данные'}).click();
@@ -375,6 +376,7 @@ test('экспедитор видит пять точек без координ�
     await detail.getByRole('button',{name:'Подтвердить доставку',exact:true}).click();
     const delivery=worker.getByRole('dialog',{name:/Подтвердить доставку · заказ/});
     await delivery.getByLabel('Принято пустой тары, шт.').fill('1');
+    await expect(delivery.getByLabel(/Оплата/)).toHaveAccessibleName(/250\s*₽/);
     await delivery.getByLabel(/Оплата/).selectOption('yes');
     await delivery.getByRole('button',{name:'Подтвердить доставку',exact:true}).click();
     await expect(detail).toContainText('Доставлен');
@@ -396,6 +398,11 @@ test('экспедитор видит пять точек без координ�
     await failed.getByRole('button',{name:'Проблема с доставкой'}).click();
     await expect(second).toContainText('Клиент попросил приехать позже');
     await second.getByRole('button',{name:'Закрыть'}).click();
+    await page.getByRole('navigation',{name:'Разделы'}).getByRole('button',{name:'Заказы',exact:true}).click();
+    await page.getByRole('button',{name:'Обновить данные'}).click();
+    const failedOrder=page.locator('tbody[aria-label="Обработанные"]').getByRole('button',{name:'Открыть заказ №'+orders[1].id,exact:true});
+    await failedOrder.click();
+    await expect(page.getByRole('dialog',{name:'Заказ №'+orders[1].id})).toContainText('Клиент попросил приехать позже');
     for(const order of (await driverDay()).orders.filter(o=>o.status==='assigned')){
       await post('/orders/'+order.id+'/deliver',{version:order.version,empty:0,paid:true},
         {...driverHeaders,'Idempotency-Key':crypto.randomUUID()});
@@ -454,18 +461,24 @@ test('отказ в геолокации оставляет карту и воз
   await expect(iframe(page).locator('.stop-icon')).toHaveCount(9);
 });
 
-test('карта оператора показывает направление активного рейса и скрывает его в учебном режиме',async({page})=>{
+test('оператор следует за экспедитором по карте даже без координат заказа',async({page})=>{
   await page.route('**/api/day?*',route=>route.fulfill({json:{shifts:[{id:34,driver_name:'Учебный экспедитор'}],
     trips:[{id:57,shift_id:34,number:1,status:'active'}],
-    orders:[{id:101,trip_id:57,position:1,origin:'office',status:'assigned',name:'Тест',address:'Учебный адрес',water:2,latitude:55.74,longitude:37.64}],
+    orders:[{id:101,trip_id:57,position:1,origin:'office',status:'assigned',name:'Тест',address:'Учебный адрес',water:2,latitude:null,longitude:null}],
     reports:[],products:[]}}));
   const location={trip_id:57,lat:55.741,lon:37.641,accuracy:8,bearing:79,stale:false,
     driver_name:'Учебный экспедитор',observed_at:new Date().toISOString()};
   await page.route('**/api/trips/locations?*',route=>route.fulfill({json:{locations:[location]}}));
   await signIn(page,'operator','/?view=atlas');
-  await expect(page.locator('.atlas-live')).toContainText('Учебный экспедитор · В эфире');
+  await expect(page.locator('.atlas-live strong').filter({hasText:'Учебный экспедитор'})).toBeVisible();
+  await expect(page.locator('.atlas-live small')).toContainText('В эфире');
   const map=iframe(page);
   await expect(map.locator('.tracking-pin .tracking-arrow')).toHaveAttribute('style','transform: rotate(79deg);');
+  await page.getByRole('button',{name:'Следить на карте'}).click();
+  await expect(page.getByRole('button',{name:'Остановить слежение'})).toHaveAttribute('aria-pressed','true');
+  location.bearing=90;
+  location.lat=55.75;
+  await expect(map.locator('.tracking-pin .tracking-arrow')).toHaveAttribute('style','transform: rotate(90deg);',{timeout:10000});
   await page.getByRole('button',{name:'Учебный пример'}).click();
   await expect(map.locator('.stop-icon')).toHaveCount(9);
   await expect(map.locator('.tracking-pin')).toHaveCount(0);

@@ -54,7 +54,7 @@ function Quantity({label,name,initial,min=0,max=10000,step=1,value,onChange}) {
     onChange={onChange&&((event)=>onChange(event.target.value))} required/></Field>;
 }
 
-function OperationForm({kind,target,shift,trips,config,products,busy,error,close,submit}) {
+function OperationForm({kind,target,shift,trips,config,products,busy,error,close,submit,receiver}) {
   const [extraBrands,setExtraBrands]=useState(()=>(target.approved_load??[])
     .filter(item=>item.water>0&&!target.stock_items.some(p=>p.product_id===item.product_id)).map(item=>item.product_id));
   const [startCounts,setStartCounts]=useState(()=>{
@@ -77,9 +77,9 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
   const smaller=kind==='start'&&stock.some(p=>Number(startCounts[p.product_id]??0)<p.reserved_water);
   const review=kind==='start'?target.load_review:null;
   const now = new Intl.DateTimeFormat('ru-RU',{timeZone:config.timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
-  const label = kind==='return'?'Зафиксировать возврат':operations[kind];
+  const label = receiver?'Принять смену':kind==='return'?'Зафиксировать возврат':operations[kind];
   const stop = ['arrive','deliver','fail'].includes(kind);
-  return <Dialog title={operations[kind]+(stop?' · заказ №'+target.id:'')} close={close}>
+  return <Dialog title={receiver?'Принять смену · '+shift.driver_name:operations[kind]+(stop?' · заказ №'+target.id:'')} close={close}>
     <form onSubmit={e=>{
       e.preventDefault();
       if(kind==='deliver'&&!deliveryValid)return;
@@ -108,10 +108,11 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
         </details>}
         {kind==='deliver'&&<>
           {deliveryItems.map(item=><Quantity key={item.product_id} name={'product-'+item.product_id}
-            label={'Фактически выдано, бут. · '+item.name+' · по заказу '+item.water}
+            label={'Фактически выдано, бут. · '+item.name+' · по заказу '+item.water+' по '+money(item.water_price)}
             value={deliveryCounts[item.product_id]} onChange={value=>setDeliveryCounts(counts=>({...counts,[item.product_id]:value}))}/>)}
           <Quantity label="Выдано новой тары, шт." name="new_shells" max={deliveryWater} value={deliveryShells} onChange={setDeliveryShells}/>
           <Quantity label="Принято пустой тары, шт." name="empty"/>
+          <p className="sub wide">Если с клиентом согласовали другую цену, попросите оператора изменить заказ перед подтверждением.</p>
           {deliveryComplete&&deliveryWater===0&&<p className="sub wide">Если клиент ничего не принял, выберите «Проблема с доставкой».</p>}
           {Number(deliveryShells)>deliveryWater&&<p className="sub wide">Укажите количество выданной новой тары в пределах выданных бутылей.</p>}
           <Field label={'Оплата · '+(deliveryValid?money(deliveryTotal):'уточните количество')}><select name="paid" defaultValue="" required>
@@ -355,7 +356,7 @@ export function DriverOrderUpdates({day,userId,date,today,send,reload,onOpen}) {
   </section>}</>;
 }
 
-export function DriverOperations({action,day,config,send,reload,onClose,onSaved}) {
+export function DriverOperations({action,day,config,send,reload,onClose,onSaved,receiver=false}) {
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState('');
   const pending = useRef(null);
@@ -364,7 +365,7 @@ export function DriverOperations({action,day,config,send,reload,onClose,onSaved}
   const {kind,target,stop}=action;
   const trip=day.trips.find(t=>t.id===(target.trip_id??target.id));
   const shiftId=['confirm','settle'].includes(kind)?target.id:trip?.shift_id??target.shift_id;
-  const shift=day.shifts.find(s=>s.id===shiftId);
+  const shift=receiver?target:day.shifts.find(s=>s.id===shiftId);
   const trips=day.trips.filter(t=>t.shift_id===shiftId);
   function close(){if(!writing.current){setError('');onClose();}}
   async function run(kind,target,body) {
@@ -378,7 +379,7 @@ export function DriverOperations({action,day,config,send,reload,onClose,onSaved}
       await send(path,body,'POST',pending.current.key);
       await reload();
       pending.current = null;
-      onSaved(kind==='load-request'?'Запрос на изменение загрузки отправлен оператору.':
+      onSaved(receiver?'Смена принята.':kind==='load-request'?'Запрос на изменение загрузки отправлен оператору.':
         kind==='arrive'?'Прибытие отмечено.':kind==='sale'?'Продажа записана. Остатки и оплата учтены в смене.':
         kind==='pump-sale'?'Продажа помпы записана в смену.':'Сохранено.');
     } catch (err) {
@@ -393,7 +394,7 @@ export function DriverOperations({action,day,config,send,reload,onClose,onSaved}
   if(kind==='pump-sale')return <PumpSaleForm trip={trip??target} pumpPrice={day.pump_price} busy={busy} error={error} close={close} submit={run}/>;
   const operationTrip=kind==='start'?(trip??target):target;
   return <OperationForm key={operationTrip.load_review?.id+':'+operationTrip.load_review?.status} kind={kind} target={operationTrip}
-    shift={shift} trips={trips} config={config} products={day.products} busy={busy}
+    shift={shift} trips={trips} config={config} products={day.products} busy={busy} receiver={receiver}
     error={error} close={close} submit={run}/>;
 }
 

@@ -60,14 +60,17 @@ export function members(tx,teamId){
 }
 
 export function staffActivity(tx,teamId){
-  return rows(tx,`SELECT a.id,a.created_at,a.event,a.entity_id AS order_id,
+  return rows(tx,`SELECT a.id,a.created_at,a.event,a.entity_id,
+    CASE WHEN a.event LIKE 'order.%' THEN a.entity_id END AS order_id,
     employee.name AS actor_name,employee.role AS actor_role,driver.name AS driver_name
     FROM accounts employee JOIN audit a ON a.actor=employee.id
-    LEFT JOIN shifts target ON target.id=(a.details->>'to_shift')::integer
+    LEFT JOIN settlements received ON a.event='settlement.reviewed' AND received.id=a.entity_id
+    LEFT JOIN shifts target ON target.id=COALESCE((a.details->>'to_shift')::integer,received.shift_id,
+      CASE WHEN a.event='shift.settled' THEN a.entity_id END)
     LEFT JOIN accounts driver ON driver.id=target.driver_id AND driver.team_id=employee.team_id
     WHERE employee.team_id=$1 AND a.event IN ('order.created','order.edited','order.assigned',
       'order.reassigned','order.reschedule','order.rescheduled_after_failure','order.cancel','order.arrived',
-      'order.delivered','order.failed','order.on_site')
+      'order.delivered','order.failed','order.on_site','shift.settled','settlement.reviewed')
     AND NOT (a.event='order.delivered' AND EXISTS (SELECT 1 FROM orders o WHERE o.id=a.entity_id AND o.origin='on_site'))
     ORDER BY a.id DESC LIMIT 30`,[teamId]);
 }

@@ -4,7 +4,7 @@ import {passwordHash} from './auth.js';
 
 // Bootstrap an individual account on a new database. Credentials never appear in CLI arguments.
 const account=z.object({ACCOUNT_EMAIL:z.email().transform(s=>s.toLowerCase()),ACCOUNT_NAME:z.string().trim().min(1).max(120),
-  ACCOUNT_ROLE:z.enum(['driver','manager','operator']),ACCOUNT_PASSWORD:z.string().min(10).max(128),
+  ACCOUNT_ROLE:z.enum(['driver','manager','operator','receiver']),ACCOUNT_PASSWORD:z.string().min(10).max(128),
   ACCOUNT_TEAM_ID:z.coerce.number().int().positive().default(1),
   ACCOUNT_TEAM_NAME:z.string().trim().min(1).max(120).optional()}).parse(process.env);
 if(account.ACCOUNT_TEAM_NAME&&account.ACCOUNT_ROLE!=='manager') throw Error('Создать команду можно при настройке администратора');

@@ -158,6 +158,9 @@ test('загрузка по согласованию, продажа, сверк
     const bankRow=worker.getByRole('row').filter({has:worker.getByRole('button',{name:'Открыть заказ №'+order.id,exact:true})});
     await expect(bankRow).toContainText('Безнал');
     await expect(bankRow).not.toContainText('945');
+    const done=worker.locator('tbody[aria-label="Обработанные"]');
+    await expect(done.getByRole('button',{name:'Открыть заказ №'+order.id,exact:true})).toBeVisible();
+    await expect(done.getByText('Продажа на месте')).toBeVisible();
 
     await page.getByRole('navigation',{name:'Разделы'}).getByRole('button',{name:'Заказы',exact:true}).click();
     const officeOverview=page.getByRole('region',{name:'Итоги за день'});
@@ -165,13 +168,9 @@ test('загрузка по согласованию, продажа, сверк
     await page.getByRole('button',{name:'Обновить данные'}).click();
     const officeDay=await (await refreshed).json();
     expect(officeDay.orders.find(item=>item.id===order.id)).toMatchObject({status:'delivered',paid:false});
-    await expect(officeOverview).toContainText('Сумма продаж');
-    await expect(officeOverview).toContainText(/Помпы\s*2 шт\. · 1\s200/);
-    const currency=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:0});
-    for(const [label,key] of [['Наличные','cash'],['Безнал','bank'],['Ожидается оплата','unpaid']]){
-      const line=officeOverview.locator('.overview-breakdown > div').filter({has:page.getByText(label,{exact:true})});
-      await expect(line.locator('dd')).toHaveText(currency.format(officeDay.sales_summary.payments[key]/100));
-    }
+    await expect(officeOverview).toContainText('Доставлено по заказам');
+    await expect(officeOverview).not.toContainText('Сумма продаж');
+    await expect(page.getByRole('navigation',{name:'Разделы'}).getByRole('button',{name:'Отчёты'})).toHaveCount(0);
   }finally{await desk.close();}
 });
 

@@ -5,7 +5,7 @@ import {z} from 'zod';
 import {rows,one,writeLock} from './db.js';
 import {digest,passwordHash,passwordMatches,ensure} from './auth.js';
 import {calendar} from './config.js';
-import {dayView,audit} from './day.js';
+import {dayView,audit,receptionDay} from './day.js';
 import {orderArchive,orderCalendar} from './order-calendar.js';
 import {findCustomers,readCustomerHistory} from './customers.js';
 import {createPlaceSearch,PlaceSearchError} from './places.js';
@@ -27,15 +27,19 @@ import {privacyPages} from './privacy.js';
 const office=['operator','manager'];
 const administrators=['manager'];
 const drivers=['driver'];
+const reception=['receiver'];
 const uuid=z.uuid();
 const idOf=req=>v.id.parse(Number(req.params.id));
 const blank=z.object({});
 const denied='Недостаточно прав для этого действия';
 const noTeamPaths=new Set(['/me','/logout','/password','/teams/join']);
+const receptionPath=/^\/(?:reception|shifts\/\d+\/settle|reports\/\d+\/review)$/;
 const registration=z.object({email:z.email().max(254).transform(v=>v.toLowerCase()),
   name:z.string().trim().min(1).max(120),password:z.string().min(10).max(128),role:v.staffRole,code:v.invitationCode});
 const locationSample=z.object({lat:z.number().min(-90).max(90),lon:z.number().min(-180).max(180),
-  accuracy:z.number().min(0).max(10000),bearing:z.number().min(0).lt(360).nullable(),observed_at:z.iso.datetime()});
+  accuracy:z.number().min(0).max(10000),bearing:z.number().min(0).lt(360).nullable()}).and(z.union([
+    z.object({age_ms:z.number().int().min(0).max(45000)}),z.object({observed_at:z.iso.datetime()}),
+  ]));
 const baseInput=z.object({address:z.string().trim().max(300),lat:z.number().min(-90).max(90).nullable(),
   lon:z.number().min(-180).max(180).nullable()}).refine(p=>(p.lat===null)===(p.lon===null),'Укажите широту и долготу вместе.');
 
@@ -131,6 +135,7 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
       WHERE s.digest=$1 AND s.expires_at>now()`,[req.session]));
     ensure(req.user,'Сессия завершена. Войдите снова',401);
     ensure(req.user.team_id!==null||noTeamPaths.has(req.path),'Примите приглашение в команду.',403);
+    ensure(req.user.role!=='receiver'||noTeamPaths.has(req.path)||receptionPath.test(req.path),denied,403);
     next();
   });
   // Serialize operational writes for the small fleet. PostgreSQL row locks also cover multiple API processes.
@@ -285,6 +290,14 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
       return dayView(tx,req.user,date,config,clock(),{includeCustomers:req.query.include_customers!=='false'});
     }));
   });
+  app.get('/api/reception',async(req,res)=>{
+    ensure(reception.includes(req.user.role),denied,403);
+    const date=v.date.parse(req.query.date);
+    res.json(await db.transaction(async tx=>{
+      await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      return receptionDay(tx,req.user,date);
+    }));
+  });
   app.get('/api/order-calendar',async(req,res)=>{
     const start=v.date.parse(req.query.start);
     res.json(await db.transaction(tx=>orderCalendar(tx,req.user,config,clock(),start)));
@@ -423,13 +436,17 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     await refreshShiftPlan(tx,shiftId,teamConfig(u),clock(),false);
     return {ok:true};
   },{repeat:true});
-  action('/shifts/:id/settle',drivers,v.settlement,(tx,u,b,r)=>settle(tx,u,idOf(r),b,config),{repeat:true});
-  action('/reports/:id/review',administrators,blank,async(tx,u,b,r)=>{
+  action('/shifts/:id/settle',[...drivers,...reception],v.settlement,(tx,u,b,r)=>settle(tx,u,idOf(r),b,config),{repeat:true});
+  action('/reports/:id/review',[...administrators,...reception],blank,async(tx,u,b,r)=>{
     const id=idOf(r);
-    const item=await one(tx,`UPDATE settlements r SET reviewed=true,reviewed_by=$1 FROM shifts s JOIN accounts a ON a.id=s.driver_id
-      WHERE r.id=$2 AND r.shift_id=s.id AND a.team_id=$3 RETURNING r.id`,[u.id,id,u.team_id]);
+    const item=await one(tx,`SELECT r.reviewed FROM settlements r JOIN shifts s ON s.id=r.shift_id
+      JOIN accounts a ON a.id=s.driver_id WHERE r.id=$1 AND a.team_id=$2 FOR UPDATE OF r`,[id,u.team_id]);
     ensure(item,'Отчёт не найден',404);
-    await audit(tx,u,'settlement.reviewed',id);return {ok:true};
+    if(!item.reviewed){
+      await tx.query('UPDATE settlements SET reviewed=true,reviewed_by=$1 WHERE id=$2',[u.id,id]);
+      await audit(tx,u,'settlement.reviewed',id);
+    }
+    return {ok:true};
   });
   app.use('/api',(req,res)=>res.status(404).json({error:'Метод API не найден'}));
   privacyPages(app,config.privacy,{

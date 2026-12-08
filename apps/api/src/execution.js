@@ -8,10 +8,10 @@ import {tripStock,countedItems,recordItems,reconcileStock} from './stock-items.j
 import {maxTripWater} from './routing.js';
 import {saveLines} from './products.js';
 
-async function ownShift(tx,user,id){
-  const shift=await one(tx,`SELECT s.*,s.date::text AS date,v.capacity_kg,v.extra_kg,v.load_limit_bottles FROM shifts s
+async function ownShift(tx,user,id,teamAccess=false){
+  const shift=await one(tx,`SELECT s.*,s.date::text AS date,a.name AS driver_name,v.capacity_kg,v.extra_kg,v.load_limit_bottles FROM shifts s
     JOIN vehicles v ON v.id=s.vehicle_id JOIN accounts a ON a.id=s.driver_id
-    WHERE s.id=$1 AND s.driver_id=$2 AND a.team_id=$3 AND v.team_id=$3`,[id,user.id,user.team_id]);
+    WHERE s.id=$1 AND ($2::int IS NULL OR s.driver_id=$2) AND a.team_id=$3 AND v.team_id=$3`,[id,teamAccess?null:user.id,user.team_id]);
   ensure(shift,'Смена не найдена',404);
   return shift;
 }
@@ -194,9 +194,11 @@ export async function sellPump(tx,user,id,input,orderId=null){
 }
 
 export async function settle(tx,user,id,input,config){
-  const shift=await ownShift(tx,user,id);
+  const receiving=user.role==='receiver';
+  const shift=await ownShift(tx,user,id,receiving);
   ensure(shift.status==='active','Для сдачи нужна активная смена');
-  ensure(!await one(tx,"SELECT id FROM trips WHERE shift_id=$1 AND status<>'returned'",[id]),'Завершите все рейсы и отметьте возврат на базу');
+  const trips=await one(tx,"SELECT count(*)::int AS total,bool_and(status='returned') AS returned FROM trips WHERE shift_id=$1",[id]);
+  ensure(trips.total>0&&trips.returned,'Завершите все рейсы и отметьте возврат на базу');
   ensure(shift.has_loader || input.loader_minutes===0,'В смене отсутствует грузчик');
   const goods=await one(tx,`SELECT sum(i.full_delta)::int AS water,sum(i.empty_delta)::int AS empty,
     sum(CASE WHEN kind='delivery' THEN -full_delta ELSE 0 END)::int AS delivered_water,
@@ -219,11 +221,12 @@ export async function settle(tx,user,id,input,config){
   const difference=Object.fromEntries(Object.keys(expected).map(key=>[key,actual[key]-expected[key]]));
   const matched=Object.values(difference).every(n=>n===0) && stockItems.every(p=>p.difference===0);
   const report=await one(tx,`INSERT INTO settlements(shift_id,expected,actual,difference,matched,delivered_water,delivered_stops,
-    sold_shells,earnings,unpaid,loader_minutes,stock_items) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    sold_shells,earnings,unpaid,loader_minutes,stock_items,reviewed,reviewed_by)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
     [id,JSON.stringify(expected),JSON.stringify(actual),JSON.stringify(difference),matched,goods.delivered_water,
-    sales.delivered_stops,goods.sold_shells,sales.earnings,sales.unpaid,loader_minutes,JSON.stringify(stockItems)]);
+    sales.delivered_stops,goods.sold_shells,sales.earnings,sales.unpaid,loader_minutes,JSON.stringify(stockItems),receiving,receiving?user.id:null]);
   await tx.query("UPDATE shifts SET status='closed' WHERE id=$1",[id]);
-  if(config?.sheets?.enabled&&user.team_id===config.sheets.teamId)await queueSheetExport(tx,shift,user,report);
+  if(config?.sheets?.enabled&&user.team_id===config.sheets.teamId)await queueSheetExport(tx,shift,shift.driver_name,report);
   await audit(tx,user,'shift.settled',id,{matched,difference});
-  return {...report,driver_name:user.name};
+  return {...report,driver_name:shift.driver_name};
 }

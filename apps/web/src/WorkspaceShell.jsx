@@ -8,6 +8,7 @@ const sections=[
 export const titles={shift:'Смена',orders:'Заказы на день',routes:'Маршруты доставки',atlas:'Карта рейсов',report:'Отчёт за день',catalog:'Каталог воды',customers:'Клиенты'};
 
 function workspaceSections(role){
+  if(role==='receiver')return [['report','Приёмка']];
   return sections.filter(([id])=>{
     if(role==='driver')return ['shift','orders','atlas'].includes(id);
     if(id==='shift')return false;
@@ -17,7 +18,7 @@ function workspaceSections(role){
 }
 
 function mobileSections(role){
-  const main=['shift','orders','routes','atlas'];
+  const main=role==='receiver'?['report']:['shift','orders','routes','atlas'];
   const visible=workspaceSections(role);
   return {main:visible.filter(([id])=>main.includes(id)).sort((a,b)=>main.indexOf(a[0])-main.indexOf(b[0])),
     extra:visible.filter(([id])=>!main.includes(id))};

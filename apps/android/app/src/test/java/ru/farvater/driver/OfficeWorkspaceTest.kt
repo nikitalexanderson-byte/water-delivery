@@ -9,7 +9,7 @@ class OfficeWorkspaceTest {
     private val origin = OfficeOrigin("https://cabinet.example")
 
     @Test fun officeAndDriverRolesRouteToTheirOwnWorkspaces() {
-        for (role in listOf("manager", "operator", "dispatcher")) assertTrue(isOfficeRole(role))
+        for (role in listOf("manager", "operator", "dispatcher", "receiver")) assertTrue(isOfficeRole(role))
         for (role in listOf("driver", "", "unknown")) assertFalse(isOfficeRole(role))
     }
 

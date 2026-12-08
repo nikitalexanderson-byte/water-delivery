@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 internal enum class RegistrationRole(val apiValue: String, val label: String, val description: String) {
     Driver("driver", "Экспедитор", "Доставляю заказы и сдаю смену."),
     Operator("operator", "Оператор", "Принимаю заказы и распределяю рейсы."),
+    Receiver("receiver", "Приёмщик", "Принимаю тару, остатки воды и деньги после рейсов."),
 }
 
 private val invitationPattern = Regex("[0-9a-fA-F]{32}")

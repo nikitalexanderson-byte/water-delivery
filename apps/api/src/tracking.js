@@ -26,11 +26,12 @@ export async function updateLocation(tx,user,id,input,now){
     return {ok:true};
   }
   ensure(trip.status==='active','Передача геопозиции доступна во время рейса.',409);
-  const observed=Date.parse(input.observed_at);
+  const observed=input.age_ms===undefined?Date.parse(input.observed_at):+now-input.age_ms;
   ensure(observed>=+now-120000&&observed<=+now+30000,'Уточните время устройства и обновите геопозицию.',400);
+  const timestamp=new Date(Math.min(+now,observed)).toISOString();
   await tx.query(`INSERT INTO trip_locations (trip_id,lat,lon,accuracy,bearing,observed_at) VALUES($1,$2,$3,$4,$5,$6)
     ON CONFLICT(trip_id) DO UPDATE SET lat=EXCLUDED.lat,lon=EXCLUDED.lon,accuracy=EXCLUDED.accuracy,
       bearing=EXCLUDED.bearing,observed_at=EXCLUDED.observed_at
-    WHERE trip_locations.observed_at<EXCLUDED.observed_at`,[id,input.lat,input.lon,input.accuracy,input.bearing,input.observed_at]);
+    WHERE trip_locations.observed_at<EXCLUDED.observed_at`,[id,input.lat,input.lon,input.accuracy,input.bearing,timestamp]);
   return {ok:true};
 }

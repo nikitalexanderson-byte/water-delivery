@@ -87,7 +87,7 @@ function useLivePositions(get,date){
           if(!controller.signal.aborted)setStatus({locations:[],unavailable:true});
         }
       }
-      if(!controller.signal.aborted)timer=setTimeout(load,8000);
+      if(!controller.signal.aborted)timer=setTimeout(load,5000);
     }
     load();
     return ()=>{controller.abort();clearTimeout(timer);};
@@ -99,6 +99,7 @@ export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo,drive
   const [chosen,setChosen]=useState(null);
   const [point,setPoint]=useState(null);
   const [focusRequest,setFocusRequest]=useState(0);
+  const [following,setFollowing]=useState(null);
   const [location,setLocation]=useState(null);
   const [locationRequest,setLocationRequest]=useState(0);
   const [locating,setLocating]=useState(false);
@@ -134,19 +135,21 @@ export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo,drive
   const positions=new Map(active?.stops.map(stop=>[stop.id,stop.position]));
   const stops=useMemo(()=>shown.flatMap(t=>t.stops),[shown]);
   const missingPoints=stops.filter(s=>!validPoint(s)).length;
-  const preferScheme=missingPoints>0&&(workRoute||missingPoints===stops.length);
+  const liveMap=!workRoute&&tracked.some(validPoint);
+  const preferScheme=missingPoints>0&&!liveMap&&(workRoute||missingPoints===stops.length);
+  const followTripId=shown.some(t=>t.id===following&&t.status==='active')?following:null;
   const payload=useMemo(()=>({trips:shown,roads,base,activeTripId:active?.id??null,focusedStopId:selected?.id??null,
-    focusRequest,location,tracked,locationRequest,theme,preferScheme,tilesEnabled:config.map_tiles_enabled===true}),
-    [shown,roads,base,active,selected,focusRequest,location,tracked,locationRequest,theme,preferScheme,config.map_tiles_enabled]);
+    focusRequest,location,tracked,followTripId,locationRequest,theme,preferScheme,tilesEnabled:config.map_tiles_enabled===true}),
+    [shown,roads,base,active,selected,focusRequest,location,tracked,followTripId,locationRequest,theme,preferScheme,config.map_tiles_enabled]);
   const choosePoint=useCallback((trip,id)=>{
     if(!trips.find(t=>t.id===trip)?.stops.some(s=>s.id===id))return;
-    setChosen(trip);setPoint(id);setFocusRequest(n=>n+1);
+    setFollowing(null);setChosen(trip);setPoint(id);setFocusRequest(n=>n+1);
   },[trips]);
-  function changeDemo(){setDemo(!demo);setChosen(null);setPoint(null);setOnly(false);setListOnly(false);setListShown(true);}
+  function changeDemo(){setDemo(!demo);setFollowing(null);setChosen(null);setPoint(null);setOnly(false);setListOnly(false);setListShown(true);}
   function locate(){
     if(!window.isSecureContext){setLocationError('Для геолокации откройте WaySlate через HTTPS или на localhost.');return;}
     if(!navigator.geolocation){setLocationError('Этот браузер не поддерживает геолокацию.');return;}
-    setLocationError('');setLocating(true);
+    setFollowing(null);setLocationError('');setLocating(true);
     navigator.geolocation.getCurrentPosition(position=>{
       const {latitude:lat,longitude:lon,accuracy}=position.coords;
       setLocation({lat,lon,accuracy});setLocatedAt(position.timestamp);
@@ -182,12 +185,22 @@ export function RouteAtlas({day,date,config,get,onOpen,onEdit,demo,setDemo,drive
     {demo&&<p className="atlas-note" role="status">Учебный пример · девять районов Москвы. Для работы с заказами вернитесь к рабочим рейсам.</p>}
       {!workRoute&&!demo&&shown.some(t=>t.status==='active')&&<div className="atlas-live">
         <strong>Геопозиции на рейсах</strong>
-        {tracking.unavailable?<p className="sub">Связь с сервером прервана. Обновление повторится автоматически.</p>:tracked.length?
-          <ul>{tracked.map(p=><li key={p.trip_id}>{p.driver_name} · {p.stale?'Последняя отметка':'В эфире'} в {locationTime.format(new Date(p.observed_at))}</li>)}</ul>:
-          <p className="sub">Ожидаем геопозицию от экспедиторов.</p>}
+        {tracking.unavailable?<p className="sub">Связь с сервером прервана. Обновление повторится автоматически.</p>:
+          <ul className="atlas-live-crews">{shown.filter(t=>t.status==='active').map(t=>{
+            const fix=tracked.find(p=>String(p.trip_id)===t.id);
+            return <li key={t.id}><div>
+              <strong>{fix?.driver_name??t.label}</strong>
+              <small>{fix?<>
+                {fix.stale?'Последняя отметка':'В эфире'} в {locationTime.format(new Date(fix.observed_at))}
+                {' · точность '+Math.ceil(fix.accuracy)+' м'}
+              </>:'Ожидаем геопозицию от экспедитора'}</small>
+            </div>{fix&&<button aria-pressed={followTripId===t.id} onClick={()=>{
+              setFollowing(followTripId===t.id?null:t.id);setChosen(t.id);setPoint(null);
+            }}>{followTripId===t.id?'Остановить слежение':'Следить на карте'}</button>}</li>;
+          })}</ul>}
       </div>}
       {active&&<div className="atlas-control">
-        <label>Выбранный рейс<select value={active.id} onChange={e=>{setChosen(e.target.value);setPoint(null);}}>
+        <label>Выбранный рейс<select value={active.id} onChange={e=>{setFollowing(null);setChosen(e.target.value);setPoint(null);}}>
           {trips.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select></label>
         <button aria-pressed={only} onClick={()=>setOnly(v=>!v)}>{only?'Показать все рейсы':'Только этот рейс'}</button>
         {workRoute?<div className="actions atlas-list-toggle" role="group" aria-label="Вид маршрута">

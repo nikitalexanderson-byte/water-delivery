@@ -58,7 +58,7 @@ test('ссылка на учебную карту сохраняется пос�
   await page.reload();
   await expect(page.getByText(/девять районов Москвы/)).toBeVisible();
   await page.getByRole('button',{name:'Заказы',exact:true}).click();
-  const quantity=page.locator('.volume-stat strong');
+  const quantity=page.locator('.journal-table td[data-label="Вода"] .measure').first();
   await expect(quantity).toHaveCSS('color','rgb(104, 65, 139)');
   await page.getByRole('button',{name:'Тёмная тема'}).click();
   await expect(quantity).toHaveCSS('color','rgb(215, 184, 245)');

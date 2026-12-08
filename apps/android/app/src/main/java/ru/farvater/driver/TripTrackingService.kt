@@ -20,14 +20,13 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import java.io.IOException
-import java.time.Instant
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-internal data class TrackingFix(val point: DeviceFix, val bearing: Float?, val time: Long) {
+internal data class TrackingFix(val point: DeviceFix, val bearing: Float?) {
     fun mapJson() = point.json().put("bearing", bearing ?: org.json.JSONObject.NULL)
-    fun sampleJson() = mapJson().put("observed_at", Instant.ofEpochMilli(time).toString())
+    fun sampleJson(nowElapsed: Long) = mapJson().put("age_ms", (nowElapsed - point.elapsed).coerceAtLeast(0))
 }
 
 internal data class TrackingState(val tripId: Int? = null, val fix: TrackingFix? = null, val note: String? = null)
@@ -92,20 +91,21 @@ internal class TripTrackingService : Service() {
         }
         publish(TrackingState(tripId, note = "Ждём геопозицию устройства…"))
         upload = scope.launch {
-            var sentTime = 0L
+            var sentElapsed = 0L
             while (isActive) {
                 val fix = lastFix
-                if (fix != null && fix.time > sentTime && fix.point.ageSeconds(SystemClock.elapsedRealtime()) < 35) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (fix != null && fix.point.elapsed > sentElapsed && nowElapsed - fix.point.elapsed in 0L..<35_000L) {
                     try {
-                        api.call("trips/$tripId/location", token, fix.sampleJson(), readTimeoutMs = 7_000)
-                        sentTime = fix.time
+                        api.call("trips/$tripId/location", token, fix.sampleJson(nowElapsed), readTimeoutMs = 7_000)
+                        sentElapsed = fix.point.elapsed
                         publish(TrackingState(tripId, lastFix, "Геопозиция передаётся команде"))
                     } catch (error: ApiError) {
                         if (error.status in setOf(401, 403, 404, 409)) {
                             stopSelf()
                             break
                         }
-                        if (error.status == 400) sentTime = fix.time
+                        if (error.status == 400) sentElapsed = fix.point.elapsed
                         publish(TrackingState(tripId, lastFix, error.message))
                     } catch (_: IOException) {
                         publish(TrackingState(tripId, lastFix, "Нет связи. Повторяем отправку…"))
@@ -113,7 +113,7 @@ internal class TripTrackingService : Service() {
                 } else if (fix != null && fix.point.ageSeconds(SystemClock.elapsedRealtime()) >= 35) {
                     publish(TrackingState(tripId, fix, "Новых координат пока нет"))
                 }
-                delay(8_000L)
+                delay(5_000L)
             }
         }
     }
@@ -124,7 +124,7 @@ internal class TripTrackingService : Service() {
         if (point.accuracy > 10_000 || !usableFix(point.lat, point.lon, point.accuracy, point.elapsed, SystemClock.elapsedRealtime()) ||
             point.elapsed <= (lastFix?.point?.elapsed ?: 0L)) return
         val bearing = location.bearing.takeIf { location.hasBearing() && (!location.hasSpeed() || location.speed >= 1f) && it in 0f..<360f }
-        val fix = TrackingFix(point, bearing, location.time)
+        val fix = TrackingFix(point, bearing)
         lastFix = fix
         publish(state.value.copy(fix = fix))
     }

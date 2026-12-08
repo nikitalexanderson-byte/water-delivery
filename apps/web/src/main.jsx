@@ -32,6 +32,7 @@ function loadSession() {
 }
 
 function workspaceLocation(role){
+  if(role==='receiver')return {tab:'report',demo:false};
   const params=new URLSearchParams(location.search);
   const view=params.get('view');
   const valid=Object.hasOwn(titles,view)&&!(view==='report'&&role!=='manager')&&
@@ -63,6 +64,7 @@ function Workspace({session,exit,theme,toggle}) {
   const error=actionError||(dayError?.date===date?dayError.message:'')||configError;
   const editable=['operator','manager'].includes(user.role);
   const administrator=user.role==='manager';
+  const receiver=user.role==='receiver';
   const canPlan=editable;
   const driver=user.role==='driver';
   const driverToday=driver&&date===config?.today;
@@ -73,13 +75,14 @@ function Workspace({session,exit,theme,toggle}) {
   const appliedDayRequest=useRef(0);
   const loadDay=useCallback(async(targetDate,signal)=>{
     const requestId=++dayRequest.current;
-    const data=await get('/day?date='+targetDate+'&include_customers=false',signal);
+    const path=receiver?'/reception?date='+targetDate:'/day?date='+targetDate+'&include_customers=false';
+    const data=await get(path,signal);
     if(!signal?.aborted&&latestDate.current===targetDate&&requestId>appliedDayRequest.current){
       appliedDayRequest.current=requestId;
       setSnapshot({date:targetDate,data,updatedAt:new Date()});
       setDayError(null);
     }
-  },[get]);
+  },[get,receiver]);
   const reloadDriverDay=()=>loadDay(date);
   useEffect(()=>{
     const controller=new AbortController();
@@ -137,11 +140,15 @@ function Workspace({session,exit,theme,toggle}) {
   const openOrder=id=>setDialog({kind:'order',id});
   const editOrder=(previous,locate=false)=>setDialog({kind:'edit',previous,locate});
   const openDriverAction=(kind,target,stop)=>{setMessage('');setDriverAction({kind,target,stop});};
+  const readyForReception=administrator&&tab==='report'?day?.shifts.filter(shift=>{
+    const trips=day.trips.filter(trip=>trip.shift_id===shift.id);
+    return shift.status==='active'&&trips.length>0&&trips.every(trip=>trip.status==='returned');
+  }):undefined;
   return <div className="app-shell"><a className="skip" href="#workspace">К рабочей области</a>
     <Sidebar user={user} tab={tab} navigate={navigate} mobileNavigate={mobileNavigate} openMenu={kind=>setDialog({kind})} menu={mobileMenu}
       theme={theme} toggle={toggle} password={changePassword} logout={logout} privacy={config?.privacy_available}/>
     <div className="work-area"><DayToolbar config={config} date={date} choose={d=>{setDate(d);setMessage('');setDriverAction(null);}} global={global} refresh={refresh} updatedAt={snapshot?.updatedAt}/>
-    <main id="workspace" tabIndex="-1"><header className="page-head"><div><h1>{tab==='orders'&&user.role==='driver'?'Мои заказы':titles[tab]}</h1>
+    <main id="workspace" tabIndex="-1"><header className="page-head"><div><h1>{receiver?'Приёмка смен':tab==='orders'&&driver?'Мои заказы':titles[tab]}</h1>
       {date&&!global&&<p className="sub long-date">{new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date(date+'T12:00:00'))}</p>}</div>
       <div className="actions page-actions">
     {editable&&tab==='orders'&&<button className="primary" disabled={!day} onClick={()=>setDialog({kind:'new'})}><Icon name="plus"/>Новый заказ</button>}
@@ -159,7 +166,8 @@ function Workspace({session,exit,theme,toggle}) {
   {day&&tab==='orders'&&administrator&&!day.products.some(p=>p.active)&&
     <p className="notice">Чтобы принять первый заказ, <button className="link-button" onClick={()=>navigate('catalog')}>добавьте бренд воды в каталог</button>.</p>}
   {!day&&!error&&<p role="status">Загружаем данные дня…</p>}
-  {day&&tab==='orders'&&<Journal day={day} driver={driver} onOpen={id=>setDialog({kind:'order',id})} onRoutes={()=>navigate(driver?'atlas':'routes')}/>}
+  {day&&tab==='orders'&&<Journal day={day} driver={driver} operator={user.role==='operator'}
+    onOpen={id=>setDialog({kind:'order',id})} onRoutes={()=>navigate(driver?'atlas':'routes')}/>}
   {day&&config&&tab==='shift'&&user.role==='driver'&&<DriverShift key={date} day={day} date={date}
     config={config} get={get} onMap={()=>navigate('atlas')} onOpen={openOrder} open={openDriverAction}/>}
   {day&&tab==='customers'&&editable&&<Customers get={get} onRepeat={previous=>setDialog({kind:'new',previous})}/>}
@@ -169,7 +177,9 @@ function Workspace({session,exit,theme,toggle}) {
     driver={driver} driverToday={driverToday} onDriverAction={openDriverAction}
     locationControls={activeTrip&&<DriverTrackingPanel tracking={tracking}/>}
     onEdit={editable?id=>editOrder(day.orders.find(o=>o.id===id),true):undefined}/></React.Suspense>}
-  {day&&tab==='report'&&<Reports key={date} reports={day.reports} date={date} send={send} download={path=>response(path,{csv:true})} refresh={refresh}/>}
+  {day&&tab==='report'&&<Reports key={date} reports={day.reports} date={date} send={send}
+    download={path=>response(path,{csv:true})} refresh={refresh} reception={receiver?day.shifts:null} readyForReception={readyForReception}
+    onReceive={shift=>openDriverAction('settle',shift)}/>}
   {day&&tab==='catalog'&&<Catalog products={day.products||[]} canEdit={administrator} edit={product=>setDialog({kind:'product',product})}
     pumpPrice={day.pump_price} editPump={()=>setDialog({kind:'pump-price'})}/>}
   </main></div>
@@ -191,7 +201,7 @@ function Workspace({session,exit,theme,toggle}) {
   {order&&dialog?.kind==='order'&&<OrderDetail key={order.id} order={order} trip={orderTrip} shift={day.shifts.find(s=>s.id===order.shift_id)} shifts={day.shifts} canPlan={canPlan} editable={editable} send={send} close={()=>setDialog(null)} saved={saved} repeat={previous=>setDialog({kind:'new',previous})} edit={editOrder}
     canUseActiveTrip={canPlan&&date===config?.today&&day.trips.some(t=>t.status==='active')}
     driverActions={driver&&<DriverStopActions order={order} trip={orderTrip} products={day.products} today={driverToday} open={openDriverAction}/>}/>}
-  {driver&&day&&config&&<DriverOperations key={date} action={driverAction} day={day} config={config} send={send} reload={reloadDriverDay}
+  {(driver||receiver)&&day&&config&&<DriverOperations key={date} action={driverAction} day={day} config={config} send={send} reload={reloadDriverDay} receiver={receiver}
     onClose={()=>setDriverAction(null)} onSaved={note=>{setDriverAction(null);setMessage(note);}}/>}
   </div>;
 }
