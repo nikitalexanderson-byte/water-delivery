@@ -59,6 +59,17 @@ function readChunk(data,points,snapMeters){
     legs:route.legs.map(leg=>({duration_s:leg.duration,distance_m:leg.distance}))};
 }
 
+function readTable(data,points,snapMeters){
+  const matches=waypoints=>Array.isArray(waypoints)&&waypoints.length===points.length&&
+    waypoints.every((p,i)=>Array.isArray(p?.location)&&coord(p.location)&&distanceMeters(points[i],p.location)<=snapMeters);
+  if(data?.code!=='Ok'||!matches(data.sources)||!matches(data.destinations)||
+    !Array.isArray(data.durations)||data.durations.length!==points.length||
+    !data.durations.every(row=>Array.isArray(row)&&row.length===points.length&&row.every(value=>value===null||finite(value)))){
+    throw new RouteFailure('Не удалось рассчитать время в пути для всех точек.');
+  }
+  return data.durations.map(row=>row.map(seconds=>seconds===null?Infinity:seconds/60));
+}
+
 // Очередь и кэш общие для всех рейсов одного API-процесса. Ключ — только
 // координаты в порядке обхода. Идентификаторы заказов подставляются после чтения.
 export function createRoadRouter(settings,{fetchImpl=fetch,now=Date.now,sleep=wait}={}){
@@ -68,12 +79,14 @@ export function createRoadRouter(settings,{fetchImpl=fetch,now=Date.now,sleep=wa
     const old=cache.get(key);
     if(old){cachedPoints-=old.points;cache.delete(key);}
   }
-  async function request(points){
+  async function request(points,table){
     const path=points.map(p=>p.join(',')).join(';');
     const url=new URL(path,settings.url);
-    url.search=new URLSearchParams({overview:'full',geometries:'geojson',steps:'false',alternatives:'false',generate_hints:'false',
-      continue_straight:'false',
-      radiuses:points.map(()=>settings.snapMeters).join(';')}).toString();
+    const radiuses=points.map(()=>settings.snapMeters).join(';');
+    if(table)url.pathname=url.pathname.replace(/\/route\/v1\/([^/]+)\//,'/table/v1/$1/');
+    url.search=new URLSearchParams(table?{annotations:'duration',generate_hints:'false',radiuses}:
+      {overview:'full',geometries:'geojson',steps:'false',alternatives:'false',generate_hints:'false',
+        continue_straight:'false',radiuses}).toString();
     try{
       const response=await fetchImpl(url,{headers:{Accept:'application/json',
         'User-Agent':'Farvater-MVP/0.1 (+https://github.com/nikitalexanderson-byte/water-delivery)'},signal:AbortSignal.timeout(settings.timeoutMs)});
@@ -84,14 +97,16 @@ export function createRoadRouter(settings,{fetchImpl=fetch,now=Date.now,sleep=wa
         throw new RouteFailure('Сервис ограничил частоту расчётов. Повторите позже.');
       }
       if(!response.ok && response.status!==400)throw Error('Provider unavailable');
-      return readChunk(await response.json(),points,settings.snapMeters);
+      const data=await response.json();
+      if(table)return readTable(data,points,settings.snapMeters);
+      return readChunk(data,points,settings.snapMeters);
     }catch(error){
       if(error instanceof RouteFailure)throw error;
       recoverAt=now()+30_000;
       throw new RouteFailure(unavailable);
     }
   }
-  function enqueue(points){
+  function enqueue(points,table=false){
     if(now()<recoverAt)throw new RouteFailure(unavailable);
     if(queued>=16)throw new RouteFailure('Очередь расчёта занята. Повторите позже.');
     const deadline=now()+20_000;
@@ -102,7 +117,7 @@ export function createRoadRouter(settings,{fetchImpl=fetch,now=Date.now,sleep=wa
       const delay=nextRequest-now();
       if(delay>0)await sleep(delay);
       nextRequest=now()+settings.minIntervalMs;
-      return request(points);
+      return request(points,table);
     }).finally(()=>queued--);
     tail=job.catch(()=>{});
     return job;
@@ -162,6 +177,19 @@ export function createRoadRouter(settings,{fetchImpl=fetch,now=Date.now,sleep=wa
       return {status:'unavailable',has_base,message:error.message};
     }
   }
+  route.durationMatrix=async(points)=>{
+    if(!settings.enabled||points.length>50)return null;
+    const locations=points.map(p=>[p.longitude,p.latitude]);
+    if(locations.some(p=>!coord(p)))return null;
+    try{
+      const matrix=await enqueue(locations,true);
+      const index=new Map(points.map((point,i)=>[point,i]));
+      return {travelMinutes:(from,to)=>matrix[index.get(from)][index.get(to)]};
+    }catch(error){
+      if(!(error instanceof RouteFailure))throw error;
+      return null;
+    }
+  };
   // Используется синхронно внутри транзакции распределения. Время OSRM только
   // для того же направления. При отсутствии замера используем местную оценку.
   route.planningMap=(base,rules)=>{

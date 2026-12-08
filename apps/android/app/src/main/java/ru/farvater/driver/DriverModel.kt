@@ -303,6 +303,9 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissMessage() { message = ""; failed = false }
 
+    suspend fun nextDelivery(tripId: Int): NextDelivery =
+        NextDelivery.parse(api.call("trips/$tripId/next-delivery", token, readTimeoutMs = 35_000))
+
     suspend fun searchSaleCustomers(tripId: Int, query: String): List<SaleCustomer> {
         val encoded = android.net.Uri.encode(query)
         val rows = api.call("trips/$tripId/sale-customers?q=$encoded", token).getJSONArray("customers")

@@ -25,7 +25,7 @@ private val routeColors =
 
 @Composable
 internal fun RouteView(day: Day?, task: ShiftFocus?, base: MapBase, repository: RoadRepository, today: Boolean,
-    locked: Boolean, run: (ShiftFocus) -> Unit, select: (Int) -> Unit) {
+    locked: Boolean, run: (ShiftFocus) -> Unit, recommendation: @Composable (Int) -> Unit, select: (Int) -> Unit) {
     Heading("Маршрут", true)
     var mapped by rememberSaveable { mutableStateOf(true) }
     var example by rememberSaveable { mutableStateOf(false) }
@@ -81,6 +81,7 @@ internal fun RouteView(day: Day?, task: ShiftFocus?, base: MapBase, repository: 
             !locked, if (task.kind == "start") Mark.Van else Mark.Route) { run(task) }
     }
     if (day != null && activeTrip != null && shown.any { it.trip.id == activeTrip.id }) {
+        recommendation(activeTrip.id)
         NewSaleAction(day, activeTrip, locked) { run(ShiftFocus("new_sale", activeTrip.id)) }
         OutlinedButton(onClick = { run(ShiftFocus("pump-sale", activeTrip.id)) }, enabled = !locked,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Продажа помпы") }

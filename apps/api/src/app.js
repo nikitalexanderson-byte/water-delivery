@@ -10,7 +10,7 @@ import {orderArchive,orderCalendar} from './order-calendar.js';
 import {findCustomers,readCustomerHistory} from './customers.js';
 import {createPlaceSearch,PlaceSearchError} from './places.js';
 import {createRoadRouter,exampleStops,tripStops} from './road-routes.js';
-import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,refreshShiftPlan,suggestAssignments,decideTripLoad} from './orders.js';
+import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,refreshShiftPlan,suggestAssignments,decideTripLoad,nextDeliveryContext} from './orders.js';
 import {ownTrip,confirmShift,startTrip,correctTripStock,requestTripLoad,arrive,deliver,returnTrip,sellPump,settle} from './execution.js';
 import {reportCsv} from './csv.js';
 import {catalog,createProduct,editProduct} from './products.js';
@@ -21,7 +21,7 @@ import {appRelease} from './app-release.js';
 import {currentLocations,updateLocation} from './tracking.js';
 import {addBase,chooseBase,teamBases,trainingDepot} from './bases.js';
 import {prepareTrafficForecast,forecastRouting} from './traffic-forecast.js';
-import {maxTripWater} from './routing.js';
+import {maxTripWater,recommendNextDelivery} from './routing.js';
 import {privacyPages} from './privacy.js';
 
 const office=['operator','manager'];
@@ -192,6 +192,32 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
   app.get('/api/trips/locations',async(req,res)=>{
     const date=v.date.parse(req.query.date);
     res.json({locations:await db.transaction(tx=>currentLocations(tx,req.user,date,clock()))});
+  });
+  app.get('/api/trips/:id/next-delivery',async(req,res)=>{
+    ensure(drivers.includes(req.user.role),denied,403);
+    const id=idOf(req);
+    const now=clock();
+    const context=await db.transaction(async tx=>{
+      await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      return nextDeliveryContext(tx,req.user,id,config,now);
+    });
+    const {trip,trips}=context;
+    if(!trip.stops.length)return res.json({status:'empty'});
+    if(trip.stops.some(stop=>stop.arrived_at))return res.json({status:'planned',reason:'Сначала завершите доставку, где отмечено прибытие.'});
+    const {lat,lon}=teamConfig(req.user);
+    const base={latitude:trip.base_lat??lat,longitude:trip.base_lon??lon};
+    const hasPoint=p=>Number.isFinite(p?.latitude)&&Number.isFinite(p?.longitude);
+    const live=hasPoint(trip.live_origin);
+    const last=hasPoint(trip.last_visit);
+    const origin=live?trip.live_origin:last?trip.last_visit:base;
+    const points=[...new Set([origin,base,...trips.flatMap(t=>t.stops)])];
+    if(points.some(point=>!hasPoint(point)))return res.json({status:'planned',reason:'Для расчёта нужны координаты базы и оставшихся точек.'});
+    const roads=await roadRoute.durationMatrix(points);
+    const estimated=roadRoute.planningMap({lat:base.latitude,lon:base.longitude},config.routing);
+    const map=roads?{travelMinutes:(from,to)=>roads.travelMinutes(from??base,to??base)}:estimated;
+    const result=recommendNextDelivery({...context,origin,settings:config.routing,map});
+    res.json({status:result.order_id?'ready':'planned',...result,
+      origin:live?'live':last?'last_stop':'base',estimated:!roads});
   });
   app.post('/api/trips/:id/location',async(req,res)=>{
     ensure(drivers.includes(req.user.role),denied,403);

@@ -3,6 +3,7 @@ import {money,Dialog,Empty,Field} from './ui';
 import {minuteText,shiftStates,toMinutes,tripStates} from './api';
 import {Status} from './Orders';
 import {customerSaleTotal,CustomerSaleTotal,MallWaterSales,TripSales} from './TripSales';
+import {StopNavigation} from './StopNavigation';
 
 const operations = {
   confirm:'Подтвердить выход', start:'Начать рейс', arrive:'Прибыл',
@@ -412,7 +413,40 @@ export function DriverStopActions({order,trip,products,today,open}) {
   </div>;
 }
 
-export function DriverShift({day,date,config,onOpen,onMap,open}) {
+function DriverNextDelivery({trip,orders,get,onOpen}) {
+  const [revision,setRevision]=useState(0);
+  const signature=JSON.stringify([trip.stock_revision,orders.filter(o=>o.status==='assigned'&&o.origin!=='on_site')
+    .map(o=>[o.id,o.version])]);
+  const requestKey=signature+':'+revision;
+  const [snapshot,setSnapshot]=useState(null);
+  const result=snapshot?.key===requestKey?snapshot.result:null;
+  useEffect(()=>{
+    const controller=new AbortController();
+    get('/trips/'+trip.id+'/next-delivery',controller.signal).then(result=>{
+      if(!controller.signal.aborted)setSnapshot({key:requestKey,result});
+    }).catch(error=>{
+      if(error.name!=='AbortError'&&!controller.signal.aborted)
+        setSnapshot({key:requestKey,result:{reason:'Не удалось рассчитать маршрут. Обновите подсказку.'}});
+    });
+    return ()=>controller.abort();
+  },[trip.id,requestKey,get]);
+  const stop=orders.find(o=>o.id===result?.order_id&&o.version===result.version&&o.trip_id===trip.id&&o.status==='assigned');
+  const from={live:'от вашего местоположения',last_stop:'от последней точки',base:'от базы'}[result?.origin];
+  return <section className="panel driver-panel">
+    <h2>Ближайшая доступная доставка</h2>
+    <div aria-live="polite">
+      {!result?<p className="sub">Считаем время в пути…</p>:stop?<>
+        <button className="link-button" onClick={()=>onOpen(stop.id)}>{stop.address} · №{stop.id}</button>
+        <p className="sub">{result.estimated?'Оценка':'По дорогам'} {from} · {result.minutes} мин в пути · доставка с {minuteText(result.eta)}</p>
+        {result.reason&&<p className="sub">{result.reason}</p>}
+        <StopNavigation address={stop.address} lat={stop.latitude} lon={stop.longitude} label="Поехать сюда"/>
+      </>:<p className="sub">{result.reason||'Обновите рейс, чтобы проверить оставшиеся точки.'}</p>}
+    </div>
+    <div className="actions"><button disabled={!result} onClick={()=>setRevision(v=>v+1)}>Обновить подсказку</button></div>
+  </section>;
+}
+
+export function DriverShift({day,date,config,get,onOpen,onMap,open}) {
   const [selected,setSelected] = useState(null);
   const shift = day.shifts.find(s=>s.id===selected)??day.shifts[0];
   if (!shift) return <section className="panel"><Empty title="Смена на эту дату не назначена"
@@ -422,7 +456,7 @@ export function DriverShift({day,date,config,onOpen,onMap,open}) {
   const active = trips.find(t=>t.status==='active');
   const planned = trips.find(t=>t.status==='planned');
   const report = day.reports.find(r=>r.shift_id===shift.id);
-  const activeStops = day.orders.filter(o=>o.trip_id===active?.id&&o.status==='assigned').sort((a,b)=>a.position-b.position);
+  const activeStops = day.orders.filter(o=>o.trip_id===active?.id&&o.status==='assigned'&&o.origin!=='on_site').sort((a,b)=>a.position-b.position);
   const next=activeStops[0];
   const today = date===config.today;
 
@@ -450,6 +484,8 @@ export function DriverShift({day,date,config,onOpen,onMap,open}) {
       {!trips.length&&shift.status==='confirmed'&&<p className="sub">После назначения куратором рейс появится здесь.</p>}
     </section>
 
+    {today&&active&&activeStops.length>0&&<DriverNextDelivery key={active.id} trip={active}
+      orders={day.orders.filter(o=>o.shift_id===shift.id)} get={get} onOpen={onOpen}/>}
     <MallWaterSales shift={shift}/>
     {trips.map(trip=>{
       const visits=day.orders.filter(o=>o.trip_id===trip.id&&o.status!=='cancelled');
@@ -462,7 +498,7 @@ export function DriverShift({day,date,config,onOpen,onMap,open}) {
           <p className="sub">{minuteText(order.window_start)}–{minuteText(order.window_end)} · {order.water} бут. · {money(order.total)} · {order.payment_method==='cash'?'наличные':'безнал'}</p>
           <CustomerSaleTotal trip={trip} orderId={order.id}/></div>
           <Status status={order.status}/></div>
-          {next?.id===order.id&&<p className="sub">Следующая точка · {minuteText(order.eta)}</p>}
+          {next?.id===order.id&&<p className="sub">Следующая по плану · {minuteText(order.eta)}</p>}
           {order.arrived_at&&<p className="sub">Прибытие отмечено</p>}
           <DriverStopActions order={order} trip={trip} products={day.products} today={today} open={open}/>
         </li>)}</ol>

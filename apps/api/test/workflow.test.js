@@ -54,6 +54,11 @@ before(async () => {
   server = createApp({ db, config:{...config,geocoder:{...config.geocoder,enabled:true},roadRouter:{...config.roadRouter,enabled:true}}, clock: () => now,
     roadFetch:async url=>{
       const coordinates=decodeURIComponent(url.pathname.split('/').at(-1)).split(';').map(s=>s.split(',').map(Number));
+      if(url.pathname.includes('/table/v1/')){
+        const points=coordinates.map(location=>({location}));
+        return Response.json({code:'Ok',sources:points,destinations:points,
+          durations:coordinates.map((_,from)=>coordinates.map((_,to)=>from===to?0:300))});
+      }
       roadQueries.push(coordinates);
       const legs=coordinates.slice(1).map(()=>({distance:100,duration:30}));
       return Response.json({code:'Ok',waypoints:coordinates.map(location=>({location})),routes:[{distance:legs.length*100,
@@ -111,16 +116,27 @@ test('Фактический выезд и возврат пересчитыва
     assert.equal((await http('POST',arrival,'driver1',{version:point(original,first).version},randomUUID())).status,409);
     await post('driver1','/trips/'+first.id+'/start',{actual_start:600,water:first.planned_water});
     const departed=await view();
+    const nextDelivery='/trips/'+first.id+'/next-delivery';
+    assert.equal((await http('GET',nextDelivery,'operator')).status,403);
+    assert.equal((await http('GET',nextDelivery,'driver2')).status,404);
+    assert.match((await success(http('GET',nextDelivery,'driver1'))).reason,/координаты/);
     let stop=point(departed,first);
     assert.ok(stop.eta>point(original,first).eta);
     assert.ok(point(departed,second).eta>point(original,second).eta);
     now=new Date(now.getTime()+210*60000);
+    await execute('UPDATE trips SET base_lat=55.7,base_lon=37.6 WHERE shift_id=$1',[shift.id]);
+    await execute('UPDATE orders SET latitude=55.7+position/100.0,longitude=37.61 WHERE trip_id=ANY($1)',[[first.id,second.id]]);
+    await post('driver1','/trips/'+first.id+'/location',{lat:55.71,lon:37.62,accuracy:25,bearing:null,observed_at:now.toISOString()});
+    const suggested=await success(http('GET',nextDelivery,'driver1'));
+    assert.deepEqual([suggested.status,suggested.order_id,suggested.minutes,suggested.origin,suggested.estimated],
+      ['ready',stop.id,5,'live',false]);
     const key=randomUUID();
     assert.equal((await http('POST',arrival,'driver2',{version:stop.version},key)).status,404);
     await post('driver1',arrival,{version:stop.version},key);
     await post('driver1',arrival,{version:stop.version},key);
     stop=point(await view(),first);
     assert.equal(new Date(stop.arrived_at).toISOString(),now.toISOString());
+    assert.match((await success(http('GET',nextDelivery,'driver1'))).reason,/прибытие/);
     await post('driver1',arrival,{version:stop.version});
     assert.equal((await execute("SELECT count(*)::int AS total FROM audit WHERE event='order.arrived' AND entity_id=$1",[stop.id]))[0].total,1);
     await post('driver1','/orders/'+stop.id+'/deliver',{version:stop.version,empty:0,paid:true});

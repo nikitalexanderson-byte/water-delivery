@@ -23,6 +23,7 @@ internal fun ShiftView(
     task: ShiftFocus?,
     locked: Boolean,
     run: (ShiftFocus) -> Unit,
+    recommendation: @Composable () -> Unit,
 ) {
     Heading("Моя смена", true)
     if (day == null || task == null) {
@@ -38,7 +39,7 @@ internal fun ShiftView(
     val point = day.stops.firstOrNull { task.kind == "point" && it.id == task.id }
     val context =
         when (task.kind) {
-            "point" -> "Рейс ${trip?.number}  /  Следующая точка"
+            "point" -> "Рейс ${trip?.number}  /  Следующая по плану"
             "start" -> "Рейс ${trip?.number}  /  Погрузка"
             "return" -> "Рейс ${trip?.number}  /  Возвращение"
             else -> "Смена  /  ${displayDay(model.date)}"
@@ -86,6 +87,7 @@ internal fun ShiftView(
             "preview" -> "Посмотреть маршрут"
             else -> null
         }
+    recommendation()
     Surface(shape = RoundedCornerShape(20.dp), color = Ink, contentColor = Color.White) {
         Column(
             Modifier.fillMaxWidth().padding(20.dp),
@@ -217,9 +219,8 @@ internal fun TripList(trip: Trip, day: Day, task: ShiftFocus?, select: (Int) -> 
                 else -> "К выезду · ${trip.plannedWater} бут. по плану"
             }
         )
-        val stops = day.stops.filter { !it.onSite && it.tripId == trip.id }
-        val done = stops.filter { it.status != "assigned" }
-        val todo = stops.filter { it.status == "assigned" }
+        val done = day.processedTripStops(trip.id)
+        val todo = day.stops.filter { !it.onSite && it.tripId == trip.id && it.status == "assigned" }
         var showDone by rememberSaveable(trip.id) { mutableStateOf(todo.isEmpty()) }
         var limit by rememberSaveable(trip.id) { mutableIntStateOf(8) }
         todo.take(limit).forEach { p ->
@@ -257,7 +258,7 @@ private fun PointRow(point: Stop, next: Boolean, select: () -> Unit) {
             ) {
                 Box(Modifier.size(31.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        point.position.toString(),
+                        if (point.onSite) "₽" else point.position.toString(),
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.labelLarge,
                     )
@@ -265,7 +266,8 @@ private fun PointRow(point: Stop, next: Boolean, select: () -> Unit) {
             }
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (point.arrived && point.status == "assigned") "Прибытие отмечено"
+                    if (point.onSite) "Продажа на месте · №${point.id}"
+                    else if (point.arrived && point.status == "assigned") "Прибытие отмечено"
                     else if (next) "Следующая · ${clock(point.eta)}"
                     else if (point.status == "assigned") clock(point.eta) else stopStatus(point),
                     style = MaterialTheme.typography.labelLarge,
@@ -273,7 +275,8 @@ private fun PointRow(point: Stop, next: Boolean, select: () -> Unit) {
                 )
                 Text(point.address, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "${point.name} · ${point.water} бут.",
+                    if (point.onSite) "${point.name} · ${point.water} бут. · ${money(point.total)}"
+                    else "${point.name} · ${point.water} бут.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -303,6 +306,7 @@ internal fun PointView(
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.secondary,
         )
+    if (stop.onSite) Muted("Продажа на месте · №${stop.id}")
     Heading(stop.address, true)
     Text(
         "${stop.name} · ${clock(stop.start)}–${clock(stop.end)}",

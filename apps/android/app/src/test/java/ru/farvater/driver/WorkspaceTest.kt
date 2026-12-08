@@ -208,6 +208,8 @@ class WorkspaceTest {
         val completed = day(stops = listOf(sale))
         assertTrue(completed.mapTrips(7).single().points.isEmpty())
         assertEquals("return", completed.focus(true).kind)
+        assertEquals(listOf(sale), completed.processedTripStops(7))
+        assertTrue(completed.processedTripStops(9).isEmpty())
     }
 
     @Test

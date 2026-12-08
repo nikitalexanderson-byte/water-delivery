@@ -7,6 +7,19 @@ const settings={enabled:true,url:'http://osrm.test/route/v1/driving/',timeoutMs:
 const emptyBase={lat:null,lon:null};
 const base={lat:10,lon:15};
 const stops=n=>Array.from({length:n},(_,i)=>({id:String(i+1),lat:10,lon:20+i/100}));
+test('Матрица сохраняет направления, минуты и отсутствие пути',async()=>{
+  const route=createRoadRouter(settings,{fetchImpl:async url=>{
+    assert.match(url.pathname,/^\/table\/v1\/driving\//);
+    assert.equal(url.searchParams.get('annotations'),'duration');
+    const waypoints=[{location:[20,10]},{location:[20.01,10]}];
+    return Response.json({code:'Ok',sources:waypoints,destinations:waypoints,durations:[[0,123],[null,0]]});
+  }});
+  const [a,b]=stops(2).map(p=>({latitude:p.lat,longitude:p.lon}));
+  const map=await route.durationMatrix([a,b]);
+  assert.equal(map.travelMinutes(a,b),123/60);
+  assert.equal(map.travelMinutes(b,a),Infinity);
+});
+
 test('Планировщик синхронно читает дорожные минуты только в известном направлении и до истечения срока',async()=>{
   let now=1000,calls=0;
   const route=createRoadRouter(settings,{now:()=>now,fetchImpl:async url=>{calls++;return Response.json(mockRoute(url));}});

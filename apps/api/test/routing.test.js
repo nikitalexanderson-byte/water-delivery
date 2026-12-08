@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planOrders, retimeShift, shiftSchedule } from '../src/routing.js';
+import { planOrders, recommendNextDelivery, retimeShift, shiftSchedule } from '../src/routing.js';
 
 const settings = { legMinutes: 10, stopBase: 5, stopPerBottle: 0, reloadMinutes: 20 };
 const order = (id, fields = {}) => ({
@@ -14,6 +14,26 @@ const shift = (id, fields = {}) => ({
 const run = options => planOrders({ shifts: [shift(1)], trips: [], orders: [], settings, ...options });
 const reason = result => result.unassigned[0].reason;
 const ids = trip => trip.stops.map(s => s.order_id);
+
+test('Ближайшая доступная доставка учитывает окна и конкретный товар на борту',()=>{
+  const origin={id:0};
+  const first=order(1,{version:3,position:1,items:[{product_id:19,water:5}]});
+  const nearby=order(2,{version:5,position:2,items:[{product_id:5,water:5}]});
+  const map={travelMinutes:(from,to)=>from===origin?(to.id===2?4:12):8};
+  const pick=(stops,stock_items)=>{
+    const trip={id:7,number:1,status:'active',actual_start:480,stops,stock_items};
+    return recommendNextDelivery({shift:shift(1),trips:[trip],trip,origin,nowMin:600,settings,map});
+  };
+  const stock=[{product_id:19,water_left:5},{product_id:5,water_left:5}];
+  assert.deepEqual(pick([first,nearby],stock),{order_id:2,version:5,minutes:4,eta:604,reason:null});
+  const urgent=pick([{...first,window_end:619},nearby],stock);
+  assert.equal(urgent.order_id,1);
+  assert.match(urgent.reason,/внутри окна клиента/);
+  const unavailable=pick([first,nearby],stock.slice(0,1));
+  assert.equal(unavailable.order_id,1);
+  assert.match(unavailable.reason,/недостаточно товара/);
+  assert.equal(first.position,1);
+});
 
 test('Заказ после 18:00 получает водитель, успевающий обслужить точку и вернуться', () => {
   const shifts = [shift(1), shift(2, { capacity_kg: 3200, end_min: 22 * 60 })];

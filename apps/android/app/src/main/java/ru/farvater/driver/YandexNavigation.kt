@@ -25,13 +25,13 @@ private fun openYandex(context: Context, url: String, app: String? = null): Bool
 }.isSuccess
 
 @Composable
-internal fun NavigateTo(label: String, lat: Double?, lon: Double?) {
+internal fun NavigateTo(label: String, lat: Double?, lon: Double?, actionLabel: String? = null) {
     val context = LocalContext.current
     val directions = yandexDirections(lat, lon)
     var choosing by remember(label, directions) { mutableStateOf(false) }
     var error by remember(label, directions) { mutableStateOf("") }
     fun maps(url: String) = openYandex(context, url, "ru.yandex.yandexmaps") || openYandex(context, url)
-    Setting(Mark.Route, if (directions == null) "Найти адрес в Яндекс Картах" else "Показать маршрут") {
+    Setting(Mark.Route, actionLabel ?: if (directions == null) "Найти адрес в Яндекс Картах" else "Показать маршрут") {
         error = ""
         if (directions != null) choosing = true
         else if (!maps("https://yandex.ru/maps/?text=${Uri.encode(label)}")) error = "Не удалось открыть Яндекс Карты."

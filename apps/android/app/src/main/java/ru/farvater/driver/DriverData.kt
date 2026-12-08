@@ -100,6 +100,10 @@ internal data class OrderUpdate(val orderId: Int, val version: Int, val kind: St
     }
 }
 
+internal fun Day.processedTripStops(tripId: Int): List<Stop> =
+    stops.filter { !it.onSite && it.tripId == tripId && it.status != "assigned" } +
+        stops.filter { it.onSite && it.tripId == tripId && it.status == "delivered" }.sortedBy { it.id }
+
 internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: List<Stop>, val report: Report?,
     val products: List<Product>, val orderUpdates: List<OrderUpdate> = emptyList(), val pumpPrice: Long? = null,
     val salesSummary: DaySales = DaySales.fromRecords(stops, trips)) {

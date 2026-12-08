@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 
@@ -186,6 +187,25 @@ private fun DriverWorkspace(model: DriverModel) {
     val locked = model.busy || model.offline || model.pending != null
     val stop = day?.stops?.find { it.id == detail }
     val today = model.date == model.today
+    val active = day?.trips?.firstOrNull { today && it.status == "active" }
+    val upcoming = day?.stops.orEmpty().filter { !it.onSite && it.status == "assigned" }
+    val recommendationTrip = active?.takeIf { trip -> upcoming.any { it.tripId == trip.id } }
+    val routeVersions = upcoming.map { it.id to it.version }
+    var recommendationRefresh by remember { mutableIntStateOf(0) }
+    var recommendation by remember(recommendationTrip?.id, recommendationTrip?.stockRevision, routeVersions, recommendationRefresh) {
+        mutableStateOf<NextDelivery?>(null)
+    }
+    LaunchedEffect(recommendationTrip?.id, recommendationTrip?.stockRevision, routeVersions, recommendationRefresh, model.offline) {
+        val tripId = recommendationTrip?.id ?: return@LaunchedEffect
+        recommendation = if (model.offline) NextDelivery(reason = "Для расчёта нужна связь с сервером.")
+        else try {
+            model.nextDelivery(tripId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            NextDelivery(reason = "Не удалось рассчитать маршрут. Обновите подсказку.")
+        }
+    }
     val activeStopTrip = stop?.let { day.activeStopTrip(it, today) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val orderSnackbar = remember { SnackbarHostState() }
@@ -380,9 +400,15 @@ private fun DriverWorkspace(model: DriverModel) {
                             model.write("orders/${stop.id}/arrive", json("version" to stop.version), "Прибытие отмечено.")
                         }
                         tab == Tab.Account -> AccountView(model) { open("password", 0) }
-                        tab == Tab.Shift -> ShiftView(model, day, next, locked, ::runNext)
+                        tab == Tab.Shift -> ShiftView(model, day, next, locked, ::runNext) {
+                            if (day != null && recommendationTrip != null)
+                                NextDeliveryCard(day, recommendationTrip.id, recommendation, { recommendationRefresh++ }) { detail = it }
+                        }
                         tab == Tab.Route -> RouteView(day, next, model.mapBase, model.roads, today, locked,
-                            run = ::runNext) { detail = it }
+                            run = ::runNext, recommendation = { tripId ->
+                                if (day != null && recommendationTrip?.id == tripId)
+                                    NextDeliveryCard(day, tripId, recommendation, { recommendationRefresh++ }) { detail = it }
+                            }) { detail = it }
                         else -> InventoryView(day, today, locked) { open("new_sale", it) }
                     }
                     Spacer(Modifier.height(2.dp))

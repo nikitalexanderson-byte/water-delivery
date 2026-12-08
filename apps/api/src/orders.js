@@ -145,6 +145,20 @@ export async function suggestAssignments(tx,user,date,config,now){
   return {suggestions:day.smart_routing_enabled?suggestions:suggestions.filter(o=>deferred.has(o.order_id)),unassigned};
 }
 
+export async function nextDeliveryContext(tx,user,id,config,now){
+  const {today,minute}=calendar(config,now);
+  const day=await dayView(tx,user,today,config,now,{includeCustomers:false});
+  const active=day.trips.find(t=>t.id===id&&t.status==='active');
+  ensure(active,'Активный рейс не найден',404);
+  const shift=day.shifts.find(s=>s.id===active.shift_id);
+  const routes=day.trips.filter(t=>t.shift_id===shift.id&&t.number>=active.number);
+  const locations=await currentLocations(tx,user,today,now);
+  const trips=(await routeTrips(tx,routes,day.orders,locations)).map(t=>({...t,
+    stops:t.stops.filter(order=>order.status==='assigned').sort((a,b)=>a.position-b.position||a.id-b.id)}));
+  const trip=trips.find(t=>t.id===id);
+  return {shift,trips,trip,nowMin:minute};
+}
+
 export async function allocate(tx,user,input,config,now){
   const {today,minute}=calendar(config,now);
   ensure(input.date>=today,'Нельзя распределить заказы на прошедший день');
