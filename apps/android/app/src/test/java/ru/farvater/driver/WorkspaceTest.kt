@@ -57,6 +57,20 @@ class WorkspaceTest {
     }
 
     @Test
+    fun journalSeparatesCompletedOrdersAndSalesFromDeliveriesInProgress() {
+        val active = stop(11, "assigned")
+        val delivered = stop(12, "delivered")
+        val sale = stop(13, "delivered").copy(onSite = true)
+        val failed = stop(14, "failed")
+        val cancelled = stop(15, "cancelled")
+        val d = day(stops = listOf(delivered, active, sale, failed, cancelled))
+        assertEquals(DeliveryProgress(1, 1, 0, 1), d.deliveryProgress())
+        assertEquals(listOf(active) to listOf(delivered, sale, failed, cancelled), d.journalOrders("", ""))
+        assertEquals(emptyList<Stop>() to listOf(sale), d.journalOrders("№ 13", "delivered"))
+        assertEquals(emptyList<Stop>() to emptyList<Stop>(), d.journalOrders("№ 11", "delivered"))
+    }
+
+    @Test
     fun keepsOnlyTheNewestNotificationForEachOrder() {
         val data = JSONObject("""{"shifts":[],"trips":[],"orders":[],"reports":[],"order_updates":[
             {"order_id":6,"version":3,"kind":"removed"},

@@ -95,6 +95,7 @@ internal val Dark =
 
 internal enum class Mark(val shape: String) {
     Shift("M5 6h14v15H5z M9 6V3h6v3 M8 11h8 M8 15h5"),
+    Orders("M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h4"),
     Route(
         "M6 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M18 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4 M8 5h7a4 4 0 0 1 0 8H9a3 3 0 0 0 0 6h7"
     ),

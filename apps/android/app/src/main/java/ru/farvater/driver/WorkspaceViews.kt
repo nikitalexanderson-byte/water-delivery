@@ -140,6 +140,7 @@ internal fun ShiftView(
             }
         }
     }
+    if (day.trips.isNotEmpty()) DriverDayOverview(day)
     if (point != null && !point.arrived) CardBlock { NavigateTo(point.address, point.latitude, point.longitude) }
     if (task.kind == "return" && trip != null) {
         val depot = trip.base ?: model.mapBase
@@ -167,7 +168,6 @@ internal fun ShiftView(
                 }
             }
         }
-        if (day.trips.isNotEmpty()) ShiftSalesSummary(day.salesSummary)
         day.trips.flatMap { it.pumpSales }.takeIf { it.isNotEmpty() }?.let { sales -> CardBlock {
             Heading("Продажи помп")
             sales.forEach { sale ->
@@ -175,20 +175,6 @@ internal fun ShiftView(
                 Muted(if (sale.paid) "Оплата подтверждена" else "Пока не оплачено")
             }
         } }
-        val office = day.stops.filter { !it.onSite }
-        if (office.isNotEmpty())
-            CardBlock {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Обработано точек", fontWeight = FontWeight.SemiBold)
-                    Text("${office.count { it.status != "assigned" }} из ${office.size}")
-                }
-                LinearProgressIndicator(
-                    progress = { office.count { it.status != "assigned" }.toFloat() / office.size },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.secondary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                )
-            }
         CardBlock {
             Heading("Экипаж")
             PairLine("Автомобиль", shift.vehicle)
@@ -239,7 +225,7 @@ internal fun TripList(trip: Trip, day: Day, task: ShiftFocus?, select: (Int) -> 
 }
 
 @Composable
-private fun PointRow(point: Stop, next: Boolean, select: () -> Unit) {
+internal fun PointRow(point: Stop, next: Boolean, journal: Boolean = false, select: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = select,
@@ -267,6 +253,7 @@ private fun PointRow(point: Stop, next: Boolean, select: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(
                     if (point.onSite) "Продажа на месте · №${point.id}"
+                    else if (journal) "Заказ №${point.id} · ${stopStatus(point)}"
                     else if (point.arrived && point.status == "assigned") "Прибытие отмечено"
                     else if (next) "Следующая · ${clock(point.eta)}"
                     else if (point.status == "assigned") clock(point.eta) else stopStatus(point),

@@ -169,6 +169,7 @@ private fun SignIn(model: DriverModel, signUp: () -> Unit) {
 
 private enum class Tab(val label: String, val icon: Mark) {
     Shift("Смена", Mark.Shift),
+    Orders("Заказы", Mark.Orders),
     Route("Маршрут", Mark.Route),
     Stock("Остатки", Mark.Stock),
     Account("Профиль", Mark.Person),
@@ -238,7 +239,7 @@ private fun DriverWorkspace(model: DriverModel) {
         model.dismissMessage()
     }
     fun afterDelivery(id: Int) {
-        tab = Tab.Shift
+        if (tab != Tab.Orders) tab = Tab.Shift
         detail = model.day?.stops?.find { it.id == id && it.shortBrands.isNotEmpty() }?.id ?: 0
     }
     fun runNext(task: ShiftFocus) {
@@ -362,7 +363,7 @@ private fun DriverWorkspace(model: DriverModel) {
                             model.retry { path ->
                                 if (path.endsWith("/deliver")) afterDelivery(path.split('/')[1].toInt())
                                 else if (path.endsWith("/fail")) {
-                                    tab = Tab.Shift
+                                    if (tab != Tab.Orders) tab = Tab.Shift
                                     detail = 0
                                 }
                             }
@@ -400,6 +401,7 @@ private fun DriverWorkspace(model: DriverModel) {
                             model.write("orders/${stop.id}/arrive", json("version" to stop.version), "Прибытие отмечено.")
                         }
                         tab == Tab.Account -> AccountView(model) { open("password", 0) }
+                        tab == Tab.Orders -> OrdersView(day) { detail = it }
                         tab == Tab.Shift -> ShiftView(model, day, next, locked, ::runNext) {
                             if (day != null && recommendationTrip != null)
                                 NextDeliveryCard(day, recommendationTrip.id, recommendation, { recommendationRefresh++ }) { detail = it }
@@ -421,7 +423,7 @@ private fun DriverWorkspace(model: DriverModel) {
         detail = 0
         if (form == "settle") tab = Tab.Stock
         if (form == "deliver") afterDelivery(objectId)
-        if (form == "fail") tab = Tab.Shift
+        if (form == "fail" && tab != Tab.Orders) tab = Tab.Shift
         form = ""
     }
     val serverError = model.message.takeIf { model.failed }.orEmpty()
