@@ -13,11 +13,13 @@ test('Вечерний план выбирает порядок точек по 
   const password='forecast-test-password';
   const db=await database({memory:true});
   await seed(db,config,password);
-  const {today,tomorrow}=calendar(config);
+  const {today}=calendar(config);
+  const planningTime=new Date(Date.parse(today+'T19:30:00+03:00')+3*86400000);
+  const {tomorrow}=calendar(config,planningTime);
   const points=['55.439039,37.524452','55.45,37.53','55.46,37.54'];
   const seconds=[[0,1200,120],[180,0,1500],[300,240,0]];
   let requests=0;
-  const server=createApp({db,config,clock:()=>new Date(today+'T19:30:00+03:00'),
+  const server=createApp({db,config,clock:()=>planningTime,
     matrixFetch:async url=>{
       requests++;
       assert.equal(url.origin,'https://api.routing.yandex.net');
@@ -43,10 +45,13 @@ test('Вечерний план выбирает порядок точек по 
     return data;
   }
   const {token:operator}=await call('/login',{email:'operator@farvater.test',password});
-  const {token:driver}=await call('/login',{email:'driver1@farvater.test',password});
+  const {token:driver,user}=await call('/login',{email:'driver1@farvater.test',password});
+  const {vehicles}=await call('/resources',null,operator);
+  await call('/shifts',{date:tomorrow,vehicle_id:vehicles[0].id,driver_id:user.id,
+    start_min:480,end_min:1080,has_loader:false},operator);
   const tomorrowPath='/day?date='+tomorrow;
   const {shifts:[shift]}=await call(tomorrowPath,null,driver);
-  await call('/shifts/'+shift.id+'/confirm',{},driver);
+  assert.equal(shift.status,'pending');
   const deliveries=[];
   for(const [index,latitude,longitude] of [[1,55.45,37.53],[2,55.46,37.54]]){
     deliveries.push(await call('/orders',{date:tomorrow,name:'Тест '+index,phone:'+7000000000'+index,
@@ -57,6 +62,7 @@ test('Вечерний план выбирает порядок точек по 
   assert.equal(plan.traffic_source,'yandex');
   assert.equal(plan.assigned,2);
   assert.equal(requests,1);
+  await call('/shifts/'+shift.id+'/confirm',{},driver);
   const {orders}=await call(tomorrowPath,null,driver);
   const ordered=orders.sort((a,b)=>a.position-b.position);
   assert.deepEqual(ordered.map(o=>o.id),[deliveries[1].id,deliveries[0].id]);

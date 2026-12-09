@@ -52,7 +52,7 @@ test('приём вечернего заказа, проверка адреса,
   const driver=await (await request.post('/api/login',{data:{email:'driver2@farvater.test',password}})).json();
   const headers={Authorization:'Bearer '+driver.token};
   const day=await (await request.get('/api/day?date='+config.tomorrow,{headers})).json();
-  expect((await request.post('/api/shifts/'+day.shifts[0].id+'/confirm',{headers,data:{}})).ok()).toBeTruthy();
+  expect(day.shifts[0].status).toBe('pending');
   await login(page,'manager');
   await page.getByRole('button',{name:'Новый заказ'}).click();
   const dialog=page.getByRole('dialog');
@@ -78,6 +78,7 @@ test('приём вечернего заказа, проверка адреса,
   await page.getByRole('button',{name:/№ .*Учебная вечерняя точка/}).click();
   await page.getByRole('button',{name:'Подтвердить адрес'}).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByLabel(/Смена для заказа/).locator('option',{hasText:'Иван Соколов · Ожидает выхода'})).toHaveCount(1);
   await page.getByLabel(/Смена для заказа/).selectOption(String(day.shifts[0].id));
   await page.getByRole('button',{name:'Назначить',exact:true}).click();
   await expect(page.getByText('Все заказы обработаны')).toBeVisible();
@@ -206,7 +207,7 @@ test('переназначение до выезда учитывает окно
   const open=async id=>{
     await page.getByRole('button',{name:'Открыть заказ №'+id,exact:true}).click();
     await page.getByText('Сменить экспедитора',{exact:true}).click();
-    await page.getByLabel('Другая подтверждённая смена').selectOption(String(shifts[0].id));
+    await page.getByLabel('Другая смена').selectOption(String(shifts[0].id));
     await page.getByRole('button',{name:'Передать заказ'}).click();
   };
   await open(ids[0]);

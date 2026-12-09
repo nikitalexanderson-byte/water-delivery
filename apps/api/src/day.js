@@ -56,7 +56,7 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
     v.capacity_kg,v.extra_kg,v.total_height_mm,v.load_limit_bottles FROM shifts s JOIN accounts a ON s.driver_id=a.id
     JOIN vehicles v ON s.vehicle_id=v.id WHERE s.date=$1 AND ($2::int IS NULL OR s.driver_id=$2)
     AND a.team_id=$3 AND v.team_id=$3 ORDER BY s.id`,scope);
-  const visible=!own||published;
+  const visible=!own||(published&&shifts.some(s=>s.status!=='pending'));
   const trips=visible?await rows(tx,`SELECT t.*,
     COALESCE((SELECT sum(COALESCE((delivery_plan->>'water')::int,water)) FROM orders
       WHERE trip_id=t.id AND origin='office'),0)::int AS planned_water,
@@ -89,12 +89,12 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
     WHERE c.team_id=$3 AND o.date>$1 AND o.early_delivery_date=$1 AND o.can_deliver_today
     AND o.status='pending' AND o.origin='office' AND o.address_verified AND COALESCE(o.early_window_end,o.window_end)>$2
     ORDER BY o.date,window_end,o.id`,[today,minute,user.team_id]):[];
-  const updates=own&&published?await rows(tx,`SELECT order_id,version,updated_at,kind FROM driver_order_updates
+  const updates=own&&visible?await rows(tx,`SELECT order_id,version,updated_at,kind FROM driver_order_updates
     WHERE driver_id=$1 AND team_id=$2 AND date=$3 ORDER BY updated_at DESC,order_id`,[own,user.team_id,date]):[];
   const orderRows=orders.map(o=>({...o,items:byOrder.get(o.id)??[]}));
   const tripOrders=grouped(orderRows,'trip_id');
   const mallOrders=grouped(orderRows.filter(o=>o.mall_floor!=null),'shift_id');
-  return {shifts:shifts.map(s=>({...s,published,start_load_default:s.load_limit_bottles??(maxTripWater(s)===130?130:null),
+  return {shifts:shifts.map(s=>({...s,published:published&&s.status!=='pending',start_load_default:s.load_limit_bottles??(maxTripWater(s)===130?130:null),
     mall_sales:groupTripSales(mallOrders.get(s.id)??[],[]).sort((a,b)=>a.mall_floor-b.mall_floor)})),orders:orderRows,
     trips:trips.map(t=>({...t,stock_items:byTrip.get(t.id)??[],pump_sales:pumps.get(t.id)??[],
       sale_groups:groupTripSales(tripOrders.get(t.id)??[],pumps.get(t.id)??[]),

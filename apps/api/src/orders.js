@@ -204,8 +204,8 @@ export async function allocate(tx,user,input,config,now){
   const trips=input.shift_id?day.trips.filter(t=>t.shift_id===input.shift_id):day.trips;
   const locations=smart&&day.smart_routing_enabled?await currentLocations(tx,user,input.date,now):[];
   const result=planOrders({orders:queue,shifts,trips:await routeTrips(tx,trips,day.orders,locations),
-    settings:config.routing,targetShiftId:input.shift_id,nowMin:input.date===today?minute:0,allowActive:input.date===today&&!source,
-    smart,targetTripNumber:input.suggested_trip});
+    settings:config.routing,targetShiftId:input.shift_id,nowMin:input.date===today?minute:0,
+    allowPending:!smart,allowActive:input.date===today&&!source,smart,targetTripNumber:input.suggested_trip});
   if(smart)ensure(!result.unassigned.length,'Обновите предложение. '+(result.unassigned[0]?.reason||'Рейс больше недоступен.'));
   if(source && result.unassigned.length){
     ensure(false,'Переназначение невозможно. '+result.unassigned[0].reason);

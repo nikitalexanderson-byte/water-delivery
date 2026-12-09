@@ -4,7 +4,7 @@ import {calendar} from './config.js';
 // Apply the same team and driver publication scope to counts and archive rows.
 const visibleOrders=`FROM orders o JOIN customers c ON c.id=o.customer_id
   LEFT JOIN trips t ON t.id=o.trip_id LEFT JOIN shifts s ON s.id=t.shift_id
-  WHERE c.team_id=$1 AND ($2::int IS NULL OR (s.driver_id=$2 AND o.date<=$3::date))`;
+  WHERE c.team_id=$1 AND ($2::int IS NULL OR (s.driver_id=$2 AND s.status<>'pending' AND o.date<=$3::date))`;
 
 function scope(user,config,now){
   const {today,tomorrow,minute}=calendar(config,now);

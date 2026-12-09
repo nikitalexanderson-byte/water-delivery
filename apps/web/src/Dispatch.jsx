@@ -5,7 +5,7 @@ import {CustomerSaleTotal,MallWaterSales,TripSales} from './TripSales';
 
 function PendingOrder({order,shifts,onAssign,onOpen,canPlan,working,suggestion,reason,retryToday}) {
   const [shiftId,setShiftId]=useState('');
-  const eligible=shifts.filter(s=>s.status==='confirmed'||s.status==='active');
+  const eligible=shifts.filter(s=>s.status!=='closed');
   const crew=eligible.find(shift=>shift.id===suggestion?.shift_id);
   const extra=suggestion?.extra_driving_minutes;
   return <div className="queue-row"><div><button className="link-button" onClick={()=>onOpen(order.id)}>№ {order.id} · {order.name}</button>
@@ -21,7 +21,7 @@ function PendingOrder({order,shifts,onAssign,onOpen,canPlan,working,suggestion,r
   </div>}{reason&&!order.reason&&order.address_verified&&<small className="reason">{reason}</small>}
   {retryToday&&order.address_verified&&<button type="button" disabled={working} onClick={()=>retryToday(order)}>Подобрать рейс на сегодня</button>}
   {canPlan&&eligible.length>0&&<form className="actions" onSubmit={e=>{e.preventDefault();onAssign(order.id,Number(shiftId),order.version);}}>
-    <label><span className="sr-only">{'Смена для заказа №'+order.id}</span><select value={shiftId} onChange={e=>setShiftId(e.target.value)} required><option value="">Выбрать смену</option>{eligible.map(s=><option value={s.id} key={s.id}>{s.driver_name}</option>)}</select></label>
+    <label><span className="sr-only">{'Смена для заказа №'+order.id}</span><select value={shiftId} onChange={e=>setShiftId(e.target.value)} required><option value="">Выбрать смену</option>{eligible.map(s=><option value={s.id} key={s.id}>{s.driver_name} · {shiftStates[s.status]}</option>)}</select></label>
     <button type="submit" disabled={!shiftId||working}>Назначить</button>
   </form>}</div>;
 }
@@ -57,7 +57,8 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
   },[date,day,get,previewEnabled]);
   const suggestions=new Map((previewEnabled?preview?.suggestions??[]:[]).map(item=>[item.order_id,item]));
   const reasons=new Map((previewEnabled?preview?.unassigned??[]:[]).map(item=>[item.order_id,item.reason]));
-  const shortage=queue.some(order=>order.address_verified&&/не хватает времени|конца смены|грузоподъёмности|свободного остатка|нет подтверждённых смен|согласованной загрузке|оба рейса/i
+  const hasPendingShift=shifts.some(s=>s.status==='pending');
+  const shortage=queue.some(order=>order.address_verified&&/не хватает времени|конца смены|грузоподъёмности|свободного остатка|нет доступных смен|согласованной загрузке|оба рейса/i
     .test(reasons.get(order.id)??''));
   const shift=shifts.find(s=>s.id===selectedId)||shifts[0];
   const shiftTrips=trips.filter(t=>t.shift_id===shift?.id).sort((a,b)=>a.number-b.number);
@@ -161,13 +162,15 @@ export function Dispatch({day,date,config,canPlan,get,send,refresh,onOpen,onEdit
       {previewEnabled&&queue.length>0&&!preview&&!previewError&&<small role="status">Подбираем экспедиторов…</small>}
     </div>}
     <div aria-live="polite">{shortage&&<p className="notice">
-      Для части заказов нет подходящего рейса в согласованное окно. Если нужен дежурный транспорт, назначьте машину и дождитесь подтверждения смены экспедитором.
+      Для части заказов нет подходящего рейса в согласованное окно. Если нужен дежурный транспорт, создайте смену с подходящей машиной.
     </p>}</div>
     {canPlan&&<div className="plan-action"><button className="primary" disabled={!queue.length||busy} onClick={()=>plan()}><Icon name="routes"/>{busy?'Идёт подбор…':'Распределить заказы'}</button></div>}
     {queue.length?<div className="queue">{queue.map(o=>{
       const suggestion=suggestions.get(o.id);
+      const reason=reasons.get(o.id);
       return <PendingOrder key={o.id} order={o} shifts={shifts} onAssign={plan} onOpen={onOpen} canPlan={canPlan}
-        working={busy} suggestion={suggestion?.version===o.version?suggestion:null} reason={reasons.get(o.id)}
+        working={busy} suggestion={suggestion?.version===o.version?suggestion:null}
+        reason={hasPendingShift&&reason==='Нет подтверждённых смен'&&!o.load_deferred?undefined:reason}
         retryToday={smartToday&&o.can_deliver_today&&o.early_delivery_date===date?bringForward:undefined}/>;
     })}</div>:<Empty title="Все заказы обработаны"/>}
     {canPlan&&date===config.today&&day.early_orders?.length>0&&<section className="early-orders" aria-label="Можно доставить сегодня">

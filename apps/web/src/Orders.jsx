@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Dialog, Empty, Field, Icon, money, SearchField } from './ui';
-import { minuteText, orderStates, toMinutes } from './api';
+import { minuteText, orderStates, shiftStates, toMinutes } from './api';
 import {Basket,initialBasket} from './Basket';
 import {CustomerPicker} from './CustomerPicker';
 import {AddressMap} from './AddressMap';
@@ -268,7 +268,7 @@ export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, sen
   const canEdit=canChange||(editable&&o.status==='assigned'&&trip?.status==='active');
   const canRemove=canChange||(canPlan&&o.status==='assigned'&&trip?.status==='active');
   const canReschedule=canRemove||(editable&&o.status==='failed'&&!o.rescheduled_to);
-  const alternatives=shifts.filter(s=>s.id!==o.shift_id&&['confirmed','active'].includes(s.status));
+  const alternatives=shifts.filter(s=>s.id!==o.shift_id&&s.status!=='closed');
   async function moveIntoActive(){
     setBusy(true);setError('');
     try{
@@ -303,8 +303,8 @@ export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, sen
     {canUseActiveTrip&&o.status==='assigned'&&trip?.status==='planned'&&!mode&&
       <p className="edit-action"><button disabled={busy} onClick={moveIntoActive}>Перенести в текущий рейс</button></p>}
     {canPlan&&o.status==='assigned'&&trip?.status==='planned'&&!mode&&<details className="change-shift"><summary>Сменить экспедитора</summary>
-      {alternatives.length?<form className="actions" onSubmit={reassign}><Field label="Другая подтверждённая смена"><select required value={newShift} onChange={e=>setNewShift(e.target.value)}><option value="">Выберите экспедитора</option>{alternatives.map(s=><option key={s.id} value={s.id}>{s.driver_name} · {minuteText(s.start_min)}–{minuteText(s.end_min)}</option>)}</select></Field>
-      <button disabled={busy||!newShift}>Передать заказ</button></form>:<p className="sub">На эту дату пока нет другой подтверждённой смены.</p>}
+      {alternatives.length?<form className="actions" onSubmit={reassign}><Field label="Другая смена"><select required value={newShift} onChange={e=>setNewShift(e.target.value)}><option value="">Выберите экспедитора</option>{alternatives.map(s=><option key={s.id} value={s.id}>{s.driver_name} · {minuteText(s.start_min)}–{minuteText(s.end_min)} · {shiftStates[s.status]}</option>)}</select></Field>
+      <button disabled={busy||!newShift}>Передать заказ</button></form>:<p className="sub">На эту дату пока нет другой доступной смены.</p>}
     </details>}
     {canReschedule&&!mode&&<div className="actions">{o.status==='pending'&&!o.address_verified&&<button className="primary" disabled={busy} onClick={verify}>Подтвердить адрес</button>}<button disabled={busy} onClick={()=>setMode('reschedule')}>Перенести заказ</button>{canRemove&&<button disabled={busy} onClick={()=>setMode('cancel')}>Отменить заказ</button>}</div>}
     {mode&&<form onSubmit={submit}><fieldset><legend>{mode==='reschedule'?'Новое время доставки':'Подтвердите отмену заказа'}</legend>{mode==='reschedule'?<div className="form-grid"><Field label="Новая дата" wide><input type="date" required value={date} onChange={e=>setDate(e.target.value)}/></Field><Field label="Начало окна"><input type="time" required value={start} onChange={e=>setStart(e.target.value)}/></Field><Field label="Конец окна"><input type="time" value={end} required onChange={e=>setEnd(e.target.value)}/></Field></div>:<p>Заказ исчезнет из очереди распределения, запись сохранится в журнале.</p>}</fieldset>

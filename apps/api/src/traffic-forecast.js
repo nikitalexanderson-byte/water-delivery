@@ -66,7 +66,7 @@ export async function prepareTrafficForecast(db,user,input,config,now,fetchImpl)
     const scope=[user.team_id,input.date];
     const base=await one(tx,'SELECT base_lat,base_lon FROM teams WHERE id=$1',[user.team_id]);
     const start=await one(tx,`SELECT min(s.start_min) AS minute FROM shifts s JOIN accounts a ON a.id=s.driver_id
-      WHERE a.team_id=$1 AND s.date=$2 AND s.status='confirmed'`,scope);
+      WHERE a.team_id=$1 AND s.date=$2 AND s.status IN ('pending','confirmed')`,scope);
     const stops=await rows(tx,`SELECT o.latitude,o.longitude FROM orders o JOIN customers c ON c.id=o.customer_id
       WHERE c.team_id=$1 AND o.date=$2 AND o.origin='office' AND o.address_verified
       AND o.status IN ('pending','assigned') ORDER BY o.id`,scope);

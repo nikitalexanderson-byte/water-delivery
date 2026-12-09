@@ -396,11 +396,11 @@ test('Дорожный путь рабочего рейса доступен о�
     const {vehicles}=await success(http('GET','/resources','dispatcher'));
     const {id:shift_id}=await post('dispatcher','/shifts',{date,vehicle_id:vehicles[0].id,driver_id:accounts.driver1.user.id,
       start_min:600,end_min:1200,has_loader:false});
-    await post('driver1',`/shifts/${shift_id}/confirm`,{});
     const a=await post('operator','/orders',{...details(date),latitude:5,longitude:10});
     const b=await post('operator','/orders',{...details(date),latitude:5.002,longitude:10.01});
-    for(const order of [a,b])await post('dispatcher','/plan',{date,order_id:order.id,shift_id});
+    for(const order of [a,b])assert.equal((await post('dispatcher','/plan',{date,order_id:order.id,shift_id})).assigned,1);
     const snapshot=await day('dispatcher',date),trip=snapshot.trips[0];
+    assert.equal(snapshot.shifts[0].status,'pending');
     const calendarPath='/order-calendar?start='+date;
     const countOnDate=async user=>(await success(http('GET',calendarPath,user))).days.find(d=>d.date===date)?.count??0;
     const ownArchive=async user=>(await success(http('GET','/order-archive',user))).orders.filter(o=>o.date===date);
@@ -417,6 +417,19 @@ test('Дорожный путь рабочего рейса доступен о�
     const positions=snapshot.orders.sort((x,y)=>x.position-y.position);
     assert.deepEqual(office.legs.map(l=>[l.from_id,l.to_id]),[[String(positions[0].id),String(positions[1].id)]]);
     now=new Date(work.getTime()+6*3600000);
+    const pending=await day('driver1',date);
+    assert.equal(pending.shifts[0].status,'pending');
+    assert.equal(pending.shifts[0].published,false);
+    assert.deepEqual([pending.orders,pending.trips], [[],[]]);
+    assert.equal((await http('GET',path,'driver1')).status,403);
+    assert.equal((await http('GET',`/trips/${trip.id}/next-delivery`,'driver1')).status,404);
+    assert.equal(await countOnDate('driver1'),0);
+    assert.deepEqual(await ownArchive('driver1'),[]);
+    await post('driver1',`/shifts/${shift_id}/confirm`,{});
+    const confirmed=await day('driver1',date);
+    assert.equal(confirmed.shifts[0].published,true);
+    assert.deepEqual(confirmed.orders.map(o=>o.id),[a.id,b.id]);
+    assert.equal(confirmed.trips[0].id,trip.id);
     assert.deepEqual(await success(http('GET',path,'driver1')),office);
     assert.equal(await countOnDate('driver1'),2);
     assert.equal(await countOnDate('driver2'),0);

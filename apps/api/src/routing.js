@@ -305,7 +305,7 @@ function* candidates(shift, trips, order, rules, map, nowMin, reasons, {allowAct
  * открытых рейсов, в том числе прежние точки. Исходные объекты не изменяются.
  */
 export function planOrders({ orders, shifts, trips, settings = {}, targetShiftId, nowMin = 0, mapProvider,
-  allowActive = false, smart = false, targetTripNumber, sameDay = false, activeOnly = false }) {
+  allowPending = false, allowActive = false, smart = false, targetTripNumber, sameDay = false, activeOnly = false }) {
   const rules = { ...demoRoutingDefaults, ...settings };
   const map = mapProvider ?? rules.mapProvider ?? demoMapProvider(rules.legMinutes);
   const byShift = new Map();
@@ -323,7 +323,7 @@ export function planOrders({ orders, shifts, trips, settings = {}, targetShiftId
     timetable.set(shift.id, original);
     existing.forEach(trip => trip.stops.forEach(stop => seen.add(stop.id)));
   }
-  const eligible = shifts.filter(shift => ['confirmed', 'active'].includes(shift.status)
+  const eligible = shifts.filter(shift => (['confirmed', 'active'].includes(shift.status) || (allowPending && shift.status === 'pending'))
     && (targetShiftId == null || shift.id === targetShiftId));
   const unassigned = [];
   const suggestions = [];
@@ -345,8 +345,8 @@ export function planOrders({ orders, shifts, trips, settings = {}, targetShiftId
       timetable.set(best.shiftId, best.timetable);
       if (smart) suggestions.push(best.suggestion);
     } else {
-      if (!eligible.length) reasons.add(targetShiftId == null
-        ? 'Нет подтверждённых смен' : 'Выбранная смена недоступна для планирования');
+      if (!eligible.length) reasons.add(targetShiftId != null ? 'Выбранная смена недоступна для планирования' :
+        allowPending ? 'Нет доступных смен' : 'Нет подтверждённых смен');
       unassigned.push({ order_id: order.id, reason: [...reasons].join('. ') });
     }
   }
