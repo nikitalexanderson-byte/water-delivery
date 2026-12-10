@@ -49,3 +49,19 @@ test('Отключение, ошибки, таймаут и ограничени
   await assert.rejects(limited('Второй'),e=>e.status===429 && e.retryAfter===10);
   assert.equal(calls,1);
 });
+
+test('Поиск дома выбирает местное совпадение без указанного города и оставляет близкие дубли на проверку',async()=>{
+  const search=createPlaceSearch(settings,{fetchImpl:async url=>{
+    const distant=url.searchParams.get('q')==='Касимовская 13'?39.6:37.5;
+    const house=url.searchParams.get('q').endsWith('13')?'13':'15';
+    return Response.json({features:[
+      feature([37.67,55.59],{city:'Москва',street:'Касимовская улица',housenumber:house}),
+      feature([distant,55.6],{city:'Другой город',street:'Касимовская улица',housenumber:house}),
+    ]});
+  },now:(()=>{let clock=0; return ()=>clock+=1000;})()});
+  const base={lat:55.5,lon:37.55};
+  assert.deepEqual(await search.building('Касимовская 13',base),
+    {lat:55.59,lon:37.67,address:'Москва, Касимовская 13'});
+  assert.equal(await search.building('Касимовская 15',base),null);
+  assert.equal(await search.building('Другой город, Касимовская 131',base),null);
+});

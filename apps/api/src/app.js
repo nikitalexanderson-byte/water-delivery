@@ -21,7 +21,7 @@ import * as v from './validation.js';
 import {appRelease} from './app-release.js';
 import {currentLocations,updateLocation} from './tracking.js';
 import {createLiveNavigation,navigationContext} from './live-navigation.js';
-import {splitDeliveryAddress} from '../../../packages/delivery-address.js';
+import {deliveryAddress,splitDeliveryAddress} from '../../../packages/delivery-address.js';
 import {addBase,chooseBase,teamBases,trainingDepot} from './bases.js';
 import {prepareTrafficForecast,forecastRouting} from './traffic-forecast.js';
 import {maxTripWater} from './routing.js';
@@ -245,11 +245,12 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     const settings={...config,address:user?.base_address??'',lat:user?.base_lat??null,lon:user?.base_lon??null};
     return {...settings,routing:{...settings.routing,mapProvider:roadRoute.planningMap(settings,settings.routing)}};
   }
-  async function buildingFor(address){
+  async function buildingFor(address,settings){
     if(!config.geocoder.enabled||!address)return null;
     const clean=splitDeliveryAddress(address).address;
     if(!v.placeQuery.safeParse(clean).success)return null;
-    try {return await searchPlaces.building(clean);}
+    const bias=Number.isFinite(settings.lat)&&Number.isFinite(settings.lon)?{lat:settings.lat,lon:settings.lon}:undefined;
+    try {return await searchPlaces.building(clean,bias);}
     catch(error){if(error instanceof PlaceSearchError)return null;throw error;}
   }
   const geocodeAttempts=new Map();
@@ -264,7 +265,7 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     if(!order)return;
     if(geocodeAttempts.size>=1000)geocodeAttempts.delete(geocodeAttempts.keys().next().value);
     geocodeAttempts.set(order.id,{address:order.address,until:now+60_000});
-    const point=await buildingFor(order.address);
+    const point=await buildingFor(order.address,teamConfig(user));
     if(!point)return;
     await db.transaction(async tx=>{
       await writeLock(tx);
@@ -284,16 +285,19 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     }));
     const address=input.address??(stored.order?.customer_id===input.customer_id?stored.order?.address:null)??stored.customer?.address;
     if(stored.order?.latitude!=null&&splitDeliveryAddress(address).address===splitDeliveryAddress(stored.order.address).address)return null;
-    return buildingFor(address);
+    const point=await buildingFor(address,teamConfig(user));
+    return point?{...point,source:address}:null;
   }
   function withOrderPoint(input,point){
-    return point?{...input,latitude:point.lat,longitude:point.lon,address_verified:true}:input;
+    if(!point)return input;
+    const clean=point.address?{...deliveryAddress({...input,address:point.source}),address:point.address}:input;
+    return {...clean,latitude:point.lat,longitude:point.lon,address_verified:true};
   }
   async function pendingOrderPoint(user,id){
     const order=await db.transaction(tx=>one(tx,`SELECT o.id,o.version,o.address FROM orders o
       JOIN customers c ON c.id=o.customer_id WHERE o.id=$1 AND c.team_id=$2
       AND o.latitude IS NULL AND o.status IN ('pending','assigned')`,[id,user.team_id]));
-    const point=await buildingFor(order?.address);
+    const point=await buildingFor(order?.address,teamConfig(user));
     return point?{...order,...point}:null;
   }
   async function setOrderPoint(tx,point){

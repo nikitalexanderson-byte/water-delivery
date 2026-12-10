@@ -40,10 +40,14 @@ export function createPlaceSearch(settings, { fetchImpl = fetch, now = Date.now 
   const pending = new Map();
   let nextRequest = 0;
 
-  async function lookup(query) {
+  async function lookup(query,bias) {
     const url = new URL(settings.url);
     url.searchParams.set('q', query);
     url.searchParams.set('limit', String(resultLimit));
+    if(bias){
+      url.searchParams.set('lat',String(bias.lat));
+      url.searchParams.set('lon',String(bias.lon));
+    }
     const signal = AbortSignal.timeout(settings.timeoutMs);
     try {
       const response = await fetchImpl(url, {
@@ -65,10 +69,10 @@ export function createPlaceSearch(settings, { fetchImpl = fetch, now = Date.now 
     }
   }
 
-  async function search(text) {
+  async function search(text,bias) {
     if (!settings.enabled) throw new PlaceSearchError(503, 'Поиск адресов отключён. Укажите точку на карте вручную.');
     const query = text.trim().replace(/\s+/g,' ');
-    const key = query.toLowerCase();
+    const key = JSON.stringify([query.toLowerCase(),bias?.lat,bias?.lon]);
     const timestamp = now();
     const hit = cache.get(key);
     if (hit && hit.until > timestamp) return hit.result;
@@ -77,7 +81,7 @@ export function createPlaceSearch(settings, { fetchImpl = fetch, now = Date.now 
       throw new PlaceSearchError(429, 'Слишком частые запросы адреса. Повторите чуть позже.', Math.ceil((nextRequest - timestamp) / 1000));
     }
     nextRequest = timestamp + settings.minIntervalMs;
-    const request = lookup(query).then(result => {
+    const request = lookup(query,bias).then(result => {
       cache.delete(key);
       if (cache.size >= cacheLimit) cache.delete(cache.keys().next().value);
       cache.set(key, { result, until: now() + cacheTtl });
@@ -87,10 +91,10 @@ export function createPlaceSearch(settings, { fetchImpl = fetch, now = Date.now 
     return request;
   };
   const suggestions=async text=>(await search(text)).places;
-  suggestions.building=async address=>{
+  suggestions.building=async (address,bias)=>{
     const input=addressTokens(address);
     if(!input.some(token=>/^\d/u.test(token)))return null;
-    const {features}=await search(address);
+    const {features}=await search(address,bias);
     const matches=new Map();
     for(const feature of features){
       const place=feature?.properties;
@@ -103,14 +107,28 @@ export function createPlaceSearch(settings, { fetchImpl = fetch, now = Date.now 
       const street=addressTokens(place.street);
       const lastStreetWord=input.lastIndexOf(street.at(-1));
       const buildingInput=input.slice(lastStreetWord+1);
-      if(house.join(' ')!==buildingInput.join(' ')||
-          !addressTokens(`${city} ${place.street}`).every(token=>words.has(token)))continue;
+      const streetOnly=input.slice(0,lastStreetWord+1).every(token=>street.includes(token));
+      const explicitCity=addressTokens(city).every(token=>words.has(token));
+      if(!house.length||house.join(' ')!==buildingInput.join(' ')||!street.every(token=>words.has(token))||
+          (!streetOnly&&!explicitCity))continue;
       const key=JSON.stringify([Number(point.lat.toFixed(5)),Number(point.lon.toFixed(5))]);
-      matches.set(key,{lat:point.lat,lon:point.lon});
+      matches.set(key,{lat:point.lat,lon:point.lon,...(!explicitCity?{address:`${city}, ${address}`}:{})});
     }
-    return matches.size===1?[...matches.values()][0]:null;
+    const candidates=[...matches.values()];
+    if(candidates.length<=1)return candidates[0]??null;
+    if(!bias||!candidates.every(point=>point.address))return null;
+    const nearby=candidates.map(point=>({point,km:distanceKm(point,bias)})).sort((a,b)=>a.km-b.km);
+    const [first,second]=nearby;
+    return first.km<=50&&second.km-first.km>=30&&second.km>=2*first.km?first.point:null;
   };
   return suggestions;
+}
+
+function distanceKm(point,base){
+  const radians=Math.PI/180;
+  const north=(point.lat-base.lat)*111.2;
+  const east=(point.lon-base.lon)*111.2*Math.cos((point.lat+base.lat)/2*radians);
+  return Math.hypot(north,east);
 }
 
 function addressTokens(value){
