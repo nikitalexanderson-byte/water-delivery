@@ -6,7 +6,8 @@
   const darkColors=['#126a60','#3259ac','#974c1b','#704e9d','#805809','#286e89'];
   const hasPoint=p=>p && Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&Math.abs(p.lat)<=90&&Math.abs(p.lon)<=180;
   let data=null,map,layers,mode,chosenMode=null,sceneKey='',focusKey='',currentBounds=[],pins=new Map(),tileError=false;
-  let positionLayers,pickerLayers,streetTiles,roadLayers,roadBounds=[],roadKey='',followExtent=true;
+  let positionLayers,pickerLayers,streetTiles,roadLayers,navigationLayers,roadBounds=[],roadKey='',followExtent=true;
+  let navigationKey='',followPaused=false;
   const roadAttribution='Маршруты © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
   let creditedRoads=false;
   // Extent of the bundled regional overview, independent of the configured depot.
@@ -96,7 +97,7 @@
     const ordered=data.trips.map((trip,i)=>({trip,i})).sort((a,b)=>Number(a.trip.id===data.activeTripId)-Number(b.trip.id===data.activeTripId));
     for(const {trip,i} of ordered){
       const result=data.roads?.[trip.id];
-      if(result?.status!=='ready'||result.geometry?.type!=='LineString')continue;
+      if(!['ready','partial'].includes(result?.status)||result.geometry?.type!=='LineString')continue;
       const coords=result.geometry.coordinates;
       if(!Array.isArray(coords)||coords.length<2||!coords.every(pair=>Array.isArray(pair)&&hasPoint({lon:pair[0],lat:pair[1]})))continue;
       const path=coords.map(([lon,lat])=>[lat,lon]);
@@ -121,10 +122,25 @@
       else map.attributionControl.removeAttribution(roadAttribution);
     }
   }
+  function drawNavigation(){
+    navigationLayers.clearLayers();
+    if(mode!=='geo')return;
+    for(const [id,result] of Object.entries(data.navigation??{})){
+      const points=result?.geometry?.coordinates;
+      if(result?.status!=='ready'||!Array.isArray(points)||points.length<2||
+        !points.every(pair=>Array.isArray(pair)&&hasPoint({lon:pair[0],lat:pair[1]})))continue;
+      const path=points.map(([lon,lat])=>[lat,lon]);
+      L.polyline(path,{interactive:false,color:data.theme==='dark'?'#132134':'#fff',weight:10,opacity:.97}).addTo(navigationLayers);
+      const route=L.polyline(path,{interactive:false,color:data.theme==='dark'?'#6cbcff':'#005ac3',
+        weight:6,opacity:1,className:'navigation-line'}).addTo(navigationLayers);
+      route.getElement().dataset.tripId=id;
+    }
+  }
   function pin(point,trip,stop,color,emphasis){
     const label=trip.label+', точка '+stop.position+', '+stop.address;
     const marker=L.marker(point,{title:label,alt:label,riseOnHover:true,zIndexOffset:emphasis?150:0,
-      icon:L.divIcon({className:'stop-icon',iconSize:[32,32],iconAnchor:[16,16],html:txt('span',String(stop.position))})}).addTo(layers);
+      icon:L.divIcon({className:'stop-icon'+(String(stop.id)===data.navigation?.[trip.id]?.target?.id?' next-stop':''),
+        iconSize:[32,32],iconAnchor:[16,16],html:txt('span',String(stop.position))})}).addTo(layers);
     marker.getElement().style.backgroundColor=color;
     marker.bindPopup(()=>popup(trip,stop),{maxWidth:250});
     marker.on('click',()=>{
@@ -204,7 +220,9 @@
       if(selected&&!hasPoint(selected))notes.push('у выбранной точки нет координат');
     }
     else{
-      if(stops.length)notes.push(data.trips.some(t=>data.roads?.[t.id]?.status==='ready')?'Автомобильный маршрут · без текущих пробок':'Остановки рейсов');
+      if(stops.length)notes.push(data.trips.some(t=>['ready','partial'].includes(data.roads?.[t.id]?.status))?
+        'Автомобильный маршрут · без текущих пробок':'Остановки рейсов');
+      if(Object.values(data.navigation??{}).some(route=>route.status==='ready'))notes.push('синим — текущий путь');
       if(data.trips.some(t=>data.roads?.[t.id]?.approaches?.length))notes.push('пунктир — от дороги до отметки');
       else if(!hasPoint(data.location)&&!hasPoint(data.base))notes.push('Обзор Московского региона');
       if(!hasPoint(data.base))notes.push('координаты базы не заданы');
@@ -219,13 +237,13 @@
   }
   function mount(next){
     if(map)map.remove();
-    mode=next;tileError=false;streetTiles=null;roadBounds=[];roadKey='';creditedRoads=false;
+    mode=next;tileError=false;streetTiles=null;roadBounds=[];roadKey='';navigationKey='';creditedRoads=false;
     map=L.map('canvas',{crs:next==='geo'?L.CRS.EPSG3857:L.CRS.Simple,zoomControl:false,attributionControl:next==='geo',
       minZoom:next==='geo'?1:-6,maxZoom:next==='geo'?19:4,zoomSnap:.25,zoomDelta:1,preferCanvas:false,
       scrollWheelZoom:true,worldCopyJump:false});
     if(map.attributionControl)map.attributionControl.setPrefix(false);
     L.control.zoom({position:'bottomright',zoomInTitle:'Приблизить',zoomOutTitle:'Отдалить'}).addTo(map);
-    roadLayers=L.layerGroup().addTo(map);layers=L.layerGroup().addTo(map);
+    roadLayers=L.layerGroup().addTo(map);navigationLayers=L.layerGroup().addTo(map);layers=L.layerGroup().addTo(map);
     positionLayers=L.layerGroup().addTo(map);pickerLayers=L.layerGroup().addTo(map);
     map.on('click',e=>pick(e.latlng));
   }
@@ -238,14 +256,18 @@
     const selectionChanged=focus!==focusKey||next.focusRequest!==prev?.focusRequest;
     if(!force && focus && selectionChanged && !hasPoint(stops.find(s=>String(s.id)===focus)))chosenMode='scheme';
     const locate=hasPoint(next.location)&&(!hasPoint(prev?.location)||next.locationRequest!==prev?.locationRequest);
-    const following=next.followTripId&&next.tracked?.find(p=>String(p.trip_id)===next.followTripId&&hasPoint(p));
+    if(next.followTripId!==prev?.followTripId)followPaused=false;
+    const followable=next.followTripId&&next.tracked?.find(p=>String(p.trip_id)===next.followTripId&&hasPoint(p)&&!p.stale);
+    const following=followPaused?null:followable;
     const startedFollowing=following&&next.followTripId!==prev?.followTripId;
-    if(locate&&(prev||!next.preferScheme))chosenMode='geo';
+    const requestedLocation=next.locationRequest>0&&next.locationRequest!==prev?.locationRequest;
+    if((locate&&(!next.preferScheme||requestedLocation))||startedFollowing)chosenMode='geo';
     const desired=next.picker||!stops.length||following?'geo':chosenMode||(next.preferScheme?'scheme':'geo');
     $('scheme').disabled=!stops.length;
     $('modes').hidden=Boolean(data.picker);
     $('pick-centre').hidden=!data.picker;
     $('fit').hidden=Boolean(data.picker);
+    $('follow').hidden=!followable||Boolean(data.picker);
     for(const key of actionKeys)$(key).setAttribute('aria-pressed',String(key===desired));
     const recreated=!map||mode!==desired||prev?.theme!==next.theme||prev?.tilesEnabled!==next.tilesEnabled;
     if(recreated)mount(desired);
@@ -254,7 +276,8 @@
     map.invalidateSize({pan:false});
     const key=JSON.stringify([data.trips,data.base,mode]);
     const geometryChanged=recreated||key!==sceneKey;
-    const redraw=geometryChanged||prev?.activeTripId!==next.activeTripId||force;
+    const nextTarget=payload=>JSON.stringify(Object.entries(payload?.navigation??{}).map(([id,nav])=>[id,nav.target?.id]));
+    const redraw=geometryChanged||prev?.activeTripId!==next.activeTripId||nextTarget(prev)!==nextTarget(next)||force;
     if(redraw){
       // Leaflet prepares its panes and marker positions once the view has a centre.
       if(recreated){
@@ -265,6 +288,10 @@
     const nextRoadKey=mode==='geo'?JSON.stringify(data.trips.map(t=>data.roads?.[t.id]??null)):'';
     const roadsChanged=roadKey!==nextRoadKey;
     if(roadsChanged||redraw){drawRoads();roadKey=nextRoadKey;}
+    const nextNavigationKey=mode==='geo'?JSON.stringify(data.navigation??{}):'';
+    if(recreated||redraw||roadsChanged||navigationKey!==nextNavigationKey){
+      drawNavigation();navigationKey=nextNavigationKey;
+    }
     if(geometryChanged||force){followExtent=true;fit();}
     else if(roadsChanged&&followExtent&&!focus)fit();
     if(recreated)backdrop();
@@ -278,16 +305,23 @@
       if(marker){map.panTo(marker.getLatLng(),{animate:false});marker.openPopup();}
     }
     if(locate){followExtent=false;centreLocation();}
-    if(following){
+    if(following&&mode==='geo'){
       followExtent=false;
       if(startedFollowing||recreated)map.setView([following.lat,following.lon],16,{animate:false});
       else if(prev.tracked!==next.tracked)map.panTo([following.lat,following.lon],{animate:false});
     }
     focusKey=focus;
   }
-  for(const key of actionKeys)$(key).onclick=()=>{chosenMode=key;render(data,true);};
-  for(const event of ['pointerdown','wheel','keydown'])$('canvas').addEventListener(event,()=>{followExtent=false;},{passive:true});
-  $('fit').onclick=()=>{followExtent=true;map?.closePopup();fit();};
+  for(const key of actionKeys)$(key).onclick=()=>{followPaused=true;chosenMode=key;render(data,true);};
+  for(const event of ['pointerdown','wheel','keydown'])$('canvas').addEventListener(event,()=>{
+    followExtent=false;followPaused=true;
+  },{passive:true});
+  $('fit').onclick=()=>{followExtent=true;followPaused=true;map?.closePopup();fit();};
+  $('follow').onclick=()=>{
+    followPaused=false;chosenMode='geo';render(data,true);
+    const position=data.tracked?.find(p=>String(p.trip_id)===data.followTripId&&hasPoint(p));
+    if(position)map.setView([position.lat,position.lon],16,{animate:false});
+  };
   $('pick-centre').onclick=()=>pick(map.getCenter());
   $('retry').onclick=()=>streetTiles?.redraw();
   window.addEventListener('online',()=>{if(tileError)streetTiles?.redraw();});

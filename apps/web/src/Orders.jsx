@@ -6,19 +6,20 @@ import {CustomerPicker} from './CustomerPicker';
 import {AddressMap} from './AddressMap';
 import {StopNavigation} from './StopNavigation';
 import {CustomerSaleTotal} from './TripSales';
+import {deliveryAddress,splitDeliveryAddress} from '../../../packages/delivery-address.js';
 
 function fieldChange(update, key, checkbox = false) {
   return e => update(key, checkbox ? e.target.checked : e.target.value);
 }
 
-export function NewOrder({ date, get, products, config, send, close, saved, previous, editing=false, locate=false }) {
+export function NewOrder({ date, get, products, config, send, close, saved, previous, editing=false, locate=false, driver=false }) {
   const assigned=editing&&previous.status==='assigned';
   const [lines,setLines]=useState(()=>initialBasket(products,previous,config.water_price));
   const [form, setForm] = useState(()=>({
     customer:'new', name:'', phone:'', address:'', date, start:'09:00', end:'18:00',
     shells:'1', category:'retail',
     method:'cash', company:'', verified:false, shellSale:false, floor:'', lift:true, checkpoint:false, height:'', note:'',
-    alt_phone:'',extraPhone:false,automatic:config.geocoder_enabled!==false,parking_minutes:0,has_cart:false,can_deliver_today:false,consentChanged:false,
+    alt_phone:'',extraPhone:false,parking_minutes:0,has_cart:false,can_deliver_today:false,consentChanged:false,
     earlyStart:'',earlyEnd:'',
     entrance:'',unit:'',intercom:'',access_instructions:'',paid_entry:false,
     latitude:'',longitude:'',
@@ -45,13 +46,21 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
   const shells = form.shellSale ? Number(form.shells) : 0;
   const waterCount=lines.reduce((sum,item)=>sum+Number(item.water),0);
   const total=lines.reduce((sum,item)=>sum+Number(item.water)*Math.round(Number(item.price)*100),shells*config.shell_price);
-  const canConsent=!assigned&&form.date>=config.today;
+  const canConsent=!driver&&!assigned&&form.date>=config.today;
   const assignToday=canConsent&&form.can_deliver_today;
   const separateWindow=assignToday&&form.date>config.today;
   function chooseCustomer(customer) {
     setMapOpen(false);
     setForm(f=>({...f,customer:String(customer?.id??'new'),name:customer?.name||'',phone:customer?.phone||'',address:customer?.address||'',verified:false,
       alt_phone:'',extraPhone:false,parking_minutes:0,has_cart:false,can_deliver_today:false,consentChanged:true,earlyStart:'',earlyEnd:'',entrance:'',unit:'',intercom:'',access_instructions:'',paid_entry:false,lift:true,floor:'',checkpoint:false,height:'',note:'',latitude:'',longitude:''}));
+  }
+  function separateAddress(){
+    setForm(current=>{
+      const {mixed,address}=splitDeliveryAddress(current.address);
+      if(!mixed||!address)return current;
+      const separated=deliveryAddress({...current,floor:current.floor===''?undefined:current.floor});
+      return {...separated,floor:separated.floor===1&&current.floor===''?'':separated.floor};
+    });
   }
   async function submit(e) {
     e.preventDefault();
@@ -87,7 +96,7 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
       };
       const signature=JSON.stringify(payload);
       if(lastAttempt.current?.signature!==signature)lastAttempt.current={signature,key:crypto.randomUUID()};
-      const order=await send(editing?'/orders/'+previous.id:'/orders',payload,editing?'PATCH':'POST',lastAttempt.current.key);
+      const order=await send(driver?'/driver-orders':editing?'/orders/'+previous.id:'/orders',payload,editing?'PATCH':'POST',lastAttempt.current.key);
       let note='Заказ №' + order.id + ' добавлен в очередь.';
       if(editing)note=order.changed?(assigned?'Заказ изменён. Экспедитору отправлено уведомление.':'Изменения заказа сохранены.'):'Данные заказа не изменились.';
       const plan=order.same_day;
@@ -100,18 +109,19 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
     <form onSubmit={submit}>{assigned&&<p className="notice editor-warning">Заказ останется в рейсе. Экспедитор получит уведомление об изменении.</p>}
     <div className="form-body editor-grid"><div>
       <fieldset><legend>Клиент и адрес</legend><div className="form-grid">
-        <CustomerPicker get={get} selected={form.customer==='new'?null:{name:form.name,phone:form.phone}} onChoose={chooseCustomer} allowNew={!editing}/>
+        {!driver&&<CustomerPicker get={get} selected={form.customer==='new'?null:{name:form.name,phone:form.phone}} onChoose={chooseCustomer} allowNew={!editing}/>}
         {(form.customer==='new'||editing) && <><Field label="Имя или организация"><input {...bind('name')} required maxLength={120}/></Field><Field label="Телефон"><input {...bind('phone')} required type="tel" minLength={6} maxLength={24}/></Field></>}
         <label className="check wide"><input type="checkbox" {...bind('extraPhone',true)}/>Дополнительный номер</label>
         {form.extraPhone&&<Field label="Дополнительный телефон" wide><input {...bind('alt_phone')} type="tel" required minLength={6} maxLength={24}/></Field>}
-        <Field label="Адрес доставки" wide><input value={form.address} onChange={e=>{setMapOpen(false);setForm(f=>({...f,address:e.target.value,verified:false,latitude:'',longitude:''}));}} required maxLength={300}/></Field>
-        {config.geocoder_enabled!==false&&<label className="check wide"><input type="checkbox" checked={form.automatic} onChange={e=>{update('automatic',e.target.checked);setMapOpen(false);}}/>Автоопределение адреса</label>}
-        <div className="wide"><button type="button" aria-expanded={mapOpen} onClick={()=>setMapOpen(v=>!v)}><Icon name="pin"/>{form.latitude!==''?'Уточнить точку на карте':'Выбрать точку на карте'}</button>
-          {mapOpen&&<AddressMap config={config} automatic={form.automatic} address={form.address} get={get} latitude={form.latitude} longitude={form.longitude} close={()=>setMapOpen(false)} save={p=>{
+        <Field label="Адрес доставки" wide><input value={form.address} onBlur={separateAddress} onChange={e=>{setMapOpen(false);setForm(f=>({...f,address:e.target.value,verified:false,latitude:'',longitude:''}));}} required maxLength={300}/></Field>
+        {!driver&&<div className="wide"><button type="button" aria-expanded={mapOpen} onClick={()=>setMapOpen(v=>!v)}><Icon name="pin"/>{form.latitude!==''?'Уточнить точку на карте':'Выбрать точку на карте'}</button>
+          {mapOpen&&<AddressMap config={config} address={splitDeliveryAddress(form.address).address} get={get} latitude={form.latitude} longitude={form.longitude} close={()=>setMapOpen(false)} save={p=>{
             setForm(f=>({...f,latitude:Number(p.lat.toFixed(6)),longitude:Number(p.lon.toFixed(6)),
-              address:assigned?f.address:p.label||f.address.trim(),verified:assigned&&f.verified}));setMapOpen(false);
-          }}/>}</div>
-        <label className="check wide"><input type="checkbox" {...bind('verified',true)} required={assigned}/>{assigned?'Адрес доставки проверен':'Адрес проверен для тестового маршрута'}</label>
+              address:f.address.trim()||p.label||'',verified:Boolean(f.address.trim()||p.label)}));setMapOpen(false);
+          }}/>}</div>}
+        {!driver&&<label className="check wide"><input type="checkbox" {...bind('verified',true)}/>{assigned?'Адрес доставки проверен':'Адрес проверен для тестового маршрута'}</label>}
+        <Field label="Комментарий экспедитору" wide><textarea {...bind('note')} rows="2" maxLength={500}
+          placeholder="Например, забрать документы на производстве"/></Field>
       </div><details><summary>Этаж, въезд и инструкции</summary><div className="form-grid">
         <Field label="Парковка, мин"><input type="number" {...bind('parking_minutes')} min="0" max="120" step="1" required/></Field>
         <label className="check"><input type="checkbox" {...bind('has_cart',true)}/>Есть тележка</label>
@@ -124,11 +134,10 @@ export function NewOrder({ date, get, products, config, send, close, saved, prev
         <label className="check"><input type="checkbox" {...bind('checkpoint',true)}/>Нужен пропуск на КПП</label>
         <label className="check wide"><input type="checkbox" {...bind('paid_entry',true)}/>Платный въезд</label>
         <Field label="Как войти или подъехать" wide><textarea {...bind('access_instructions')} rows="2" maxLength={1000}/></Field>
-        <Field label="Инструкции экспедитору" wide><textarea {...bind('note')} rows="2" maxLength={500}/></Field>
-      </div></details><details><summary>Координаты для карты</summary><div className="form-grid">
+      </div></details>{!driver&&<details><summary>Координаты для карты</summary><div className="form-grid">
         <Field label="Широта"><input type="number" {...bind('latitude')} min="-90" max="90" step="any"/></Field>
         <Field label="Долгота"><input type="number" {...bind('longitude')} min="-180" max="180" step="any"/></Field>
-      </div></details></fieldset>
+      </div></details>}</fieldset>
       <fieldset><legend>Время доставки</legend><div className="form-grid">
         <Field label="Дата доставки" wide><input type="date" value={form.date} onChange={e=>{const next=e.target.value;setForm(f=>({...f,date:next,can_deliver_today:next>=config.today&&f.can_deliver_today}));}} disabled={assigned} required/></Field>
         <Field label="Принимают с"><input type="time" {...bind('start')} required/></Field><Field label="Принимают до"><input type="time" {...bind('end')} required/></Field>

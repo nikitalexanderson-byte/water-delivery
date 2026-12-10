@@ -257,7 +257,7 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
         base = if (config.isNull("base_address")) "" else config.getString("base_address")
         shellPrice = config.optLong("shell_price", -1).takeIf { it >= 0 }
         mapBase = MapBase.from(config)
-        val selected = chosen ?: pending?.optString("date") ?: date.takeIf { it == today || it == tomorrow } ?: today
+        val selected = chosen ?: pending?.optString("date") ?: date.ifBlank { today }
         if (date != selected) day = null
         date = selected
         val data = api.call("day?date=$selected", token)
@@ -303,8 +303,10 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissMessage() { message = ""; failed = false }
 
-    suspend fun nextDelivery(tripId: Int): NextDelivery =
-        NextDelivery.parse(api.call("trips/$tripId/next-delivery", token, readTimeoutMs = 35_000))
+    suspend fun nextDelivery(tripId: Int, position: JSONObject?, includeRoad: Boolean): NextDelivery {
+        val body = json("include_road" to includeRoad).put("position", position)
+        return NextDelivery.parse(api.call("trips/$tripId/next-delivery", token, body, readTimeoutMs = 65_000))
+    }
 
     suspend fun searchSaleCustomers(tripId: Int, query: String): List<SaleCustomer> {
         val encoded = android.net.Uri.encode(query)
@@ -318,7 +320,7 @@ internal class DriverModel(app: Application) : AndroidViewModel(app) {
     fun write(path: String, body: JSONObject, label: String, saved: () -> Unit = {}) = action {
         check(pending == null)
         val command = json("path" to path, "body" to body, "key" to UUID.randomUUID().toString(),
-            "date" to date, "label" to label)
+            "date" to if (path == "driver-orders") body.getString("date") else date, "label" to label)
         // Persist before dispatch, including the original body and order version.
         store.put("write:$account", command)
         pending = command

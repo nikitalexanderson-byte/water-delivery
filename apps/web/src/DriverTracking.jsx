@@ -5,6 +5,7 @@ export function useDriverTracking(tripId,send) {
   const [stopping,setStopping]=useState(false);
   const [status,setStatus]=useState('');
   const [error,setError]=useState('');
+  const [fix,setFix]=useState(null);
   const requested=useRef(null);
   const pending=useRef(null);
   const active=tripId!=null&&enabled===tripId;
@@ -23,6 +24,7 @@ export function useDriverTracking(tripId,send) {
         const age=Math.max(0,Math.round(Date.now()-timestamp));
         if(!Number.isFinite(age)||age>45000){setStatus('Ждём свежие координаты устройства…');return;}
         const {latitude:lat,longitude:lon,accuracy,heading}=coords;
+        setFix({coords,timestamp});
         const call=send('/trips/'+tripId+'/location',{lat,lon,accuracy,
           bearing:Number.isFinite(heading)&&heading>=0&&heading<360?heading:null,
           age_ms:age});
@@ -42,7 +44,7 @@ export function useDriverTracking(tripId,send) {
           requested.current=null;setEnabled(null);setStatus('');
           setError('Разрешите доступ к местоположению в настройках браузера.');
         }else setError('Не удалось определить местоположение. WaySlate попробует снова.');
-      },{enableHighAccuracy:true,maximumAge:0,timeout:10000});
+      },{enableHighAccuracy:true,maximumAge:5000,timeout:10000});
     }
     sample();
     const timer=setInterval(sample,8000);
@@ -74,7 +76,7 @@ export function useDriverTracking(tripId,send) {
     }catch(error){setError(error.message);}
     finally{setStopping(false);}
   }
-  return {active,stopping,status,error,start,stop};
+  return {active,stopping,status,error,start,stop,fix:active?fix:null};
 }
 
 export function DriverTrackingPanel({tracking}) {

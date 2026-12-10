@@ -113,11 +113,16 @@ internal fun mapPayload(
 
 internal data class YandexLink(val title: String, val url: String)
 
-internal fun yandexRoutes(base: MapBase, stops: JSONArray, fromCurrent: Boolean = false): List<YandexLink> {
-    if (stops.length() == 0) return emptyList()
+internal fun yandexRoutes(base: MapBase, stops: JSONArray, fromCurrent: Boolean = false,
+    origin: JSONObject? = null): List<YandexLink> {
+    if (stops.length() == 0 && !fromCurrent) return emptyList()
     val knownBase = base.lat != null && base.lon != null
     val points = buildList {
-        if (fromCurrent) add("") else if (knownBase) add("${base.lat},${base.lon}")
+        if (fromCurrent) {
+            val lat = origin?.optDouble("lat")?.takeIf { it in -90.0..90.0 }
+            val lon = origin?.optDouble("lon")?.takeIf { it in -180.0..180.0 }
+            add(if (lat != null && lon != null) "$lat,$lon" else "")
+        } else if (knownBase) add("${base.lat},${base.lon}")
         for (i in 0 until stops.length()) {
             val stop = stops.getJSONObject(i)
             val lat = stop.optDouble("lat").takeIf { it in -90.0..90.0 } ?: return emptyList()

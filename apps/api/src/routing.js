@@ -147,9 +147,13 @@ function nearestSequence(first,rest,trip,shift,rules,nowMin,minutesTo){
     time=Math.max(time,current.window_start)+serviceTime(current,shift,rules);
     let best=0;
     let earliest=Infinity;
+    let shortest=Infinity;
     for(const [index,stop] of remaining.entries()){
-      const arrival=Math.max(time+minutesTo(current,stop),stop.window_start);
-      if(arrival<earliest){best=index;earliest=arrival;}
+      const minutes=minutesTo(current,stop);
+      const arrival=Math.max(time+minutes,stop.window_start);
+      if(arrival<earliest||(arrival===earliest&&minutes<shortest)){
+        best=index;earliest=arrival;shortest=minutes;
+      }
     }
     [current]=remaining.splice(best,1);
     time=earliest;

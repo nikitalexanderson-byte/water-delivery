@@ -4,6 +4,7 @@ import {catalog} from './products.js';
 import {tripStock} from './stock-items.js';
 import {maxTripWater,ordersOutsideLoad} from './routing.js';
 import {groupTripSales,summarizeSales} from './trip-sales.js';
+import {deliveryAddress} from '../../../packages/delivery-address.js';
 
 function grouped(entries,key){
   const groups=new Map();
@@ -68,9 +69,10 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
     ) i
     WHERE s.date=$1 AND ($2::int IS NULL OR s.driver_id=$2) AND a.team_id=$3
     ORDER BY t.shift_id,t.number`,scope):[];
-  const orders=visible?await rows(tx,`SELECT o.*,o.date::text AS date,o.early_delivery_date::text AS early_delivery_date,t.shift_id FROM orders o
+  const orders=await rows(tx,`SELECT o.*,o.date::text AS date,o.early_delivery_date::text AS early_delivery_date,t.shift_id FROM orders o
     JOIN customers c ON c.id=o.customer_id LEFT JOIN trips t ON o.trip_id=t.id LEFT JOIN shifts s ON t.shift_id=s.id
-    WHERE o.date=$1 AND ($2::int IS NULL OR s.driver_id=$2) AND c.team_id=$3 ORDER BY o.window_start,o.id`,scope):[];
+    WHERE o.date=$1 AND ($2::int IS NULL OR ($4::boolean AND s.driver_id=$2)
+      OR (o.trip_id IS NULL AND o.created_by_driver_id=$2)) AND c.team_id=$3 ORDER BY o.window_start,o.id`,[...scope,visible]);
   const customers=own||!includeCustomers?[]:await rows(tx,'SELECT * FROM customers WHERE team_id=$1 ORDER BY name,id',[user.team_id]);
   const reports=user.role==='operator'?[]:await settlementReports(tx,user,date);
   const lines=orders.length?await rows(tx,'SELECT * FROM order_items WHERE order_id=ANY($1::int[]) ORDER BY order_id,product_id',
@@ -91,7 +93,7 @@ export async function dayView(tx,user,date,config,now,{includeCustomers=true}={}
     ORDER BY o.date,window_end,o.id`,[today,minute,user.team_id]):[];
   const updates=own&&visible?await rows(tx,`SELECT order_id,version,updated_at,kind FROM driver_order_updates
     WHERE driver_id=$1 AND team_id=$2 AND date=$3 ORDER BY updated_at DESC,order_id`,[own,user.team_id,date]):[];
-  const orderRows=orders.map(o=>({...o,items:byOrder.get(o.id)??[]}));
+  const orderRows=orders.map(o=>({...deliveryAddress(o,{legacy:true}),items:byOrder.get(o.id)??[]}));
   const tripOrders=grouped(orderRows,'trip_id');
   const mallOrders=grouped(orderRows.filter(o=>o.mall_floor!=null),'shift_id');
   return {shifts:shifts.map(s=>({...s,published:published&&s.status!=='pending',start_load_default:s.load_limit_bottles??(maxTripWater(s)===130?130:null),

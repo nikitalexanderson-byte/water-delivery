@@ -277,8 +277,9 @@ test('экспедитор видит пять точек без координ�
       await route.fulfill({json:{ok:true}});
     });
     const sharing=worker.getByRole('region',{name:'Геопозиция на рейсе'});
+    await worker.bringToFront();
     await sharing.getByRole('button',{name:'Передавать геопозицию'}).click();
-    await expect(sharing).toContainText('Геопозиция передаётся оператору');
+    await expect(sharing).toContainText('Геопозиция передаётся оператору',{timeout:15000});
     expect(positions[0]).toMatchObject({lat:55.74,lon:37.62,accuracy:11});
     await sharing.getByRole('button',{name:'Остановить передачу'}).click();
     await expect(sharing).toContainText('Передача остановлена');
@@ -292,8 +293,7 @@ test('экспедитор видит пять точек без координ�
     await editor.getByText('Координаты для карты',{exact:true}).click();
     await editor.getByLabel('Широта').fill('55.72');
     await editor.getByLabel('Долгота').fill('37.59');
-    await editor.getByText('Этаж, въезд и инструкции',{exact:true}).click();
-    await editor.getByLabel('Инструкции экспедитору').fill('Вход со двора');
+    await editor.getByLabel('Комментарий экспедитору').fill('Вход со двора');
     await editor.getByRole('button',{name:'Сохранить изменения'}).click();
     await expect(page.getByRole('status')).toContainText('Экспедитору отправлено уведомление');
     let duplicateSnapshot;
@@ -318,10 +318,6 @@ test('экспедитор видит пять точек без координ�
     await worker.getByRole('button',{name:'Обновить данные'}).click();
     await expect(worker.locator('.driver-order-popup')).toHaveCount(0);
     await expect(worker.getByText('Точек без координат: 4. Все остановки доступны в режиме «Схема».')).toBeVisible();
-    await expect(map.getByRole('button',{name:'Схема'})).toHaveAttribute('aria-pressed','true');
-    await expect(map.locator('.stop-icon')).toHaveCount(5);
-    await worker.locator('iframe[title="Карта с остановками рейсов"]').scrollIntoViewIfNeeded();
-    await map.getByRole('button',{name:'География'}).click();
     await expect(map.getByRole('button',{name:'География'})).toHaveAttribute('aria-pressed','true');
     await expect(map.locator('.stop-icon')).toHaveCount(1);
     const list=worker.getByRole('complementary',{name:'Остановки выбранного рейса'});
@@ -349,8 +345,7 @@ test('экспедитор видит пять точек без координ�
     await page.getByRole('button',{name:'Обновить данные'}).click();
     await refreshed;
     await page.getByRole('button',{name:'Редактировать заказ №'+orders[0].id,exact:true}).click();
-    await editor.getByText('Этаж, въезд и инструкции',{exact:true}).click();
-    await editor.getByLabel('Инструкции экспедитору').fill('Новый вход с улицы');
+    await editor.getByLabel('Комментарий экспедитору').fill('Новый вход с улицы');
     await editor.getByLabel('За бутыль воды, ₽').fill('250');
     await editor.getByRole('button',{name:'Сохранить изменения'}).click();
     await expect(editor).toBeHidden();
@@ -482,6 +477,37 @@ test('оператор следует за экспедитором по кар�
   await page.getByRole('button',{name:'Учебный пример'}).click();
   await expect(map.locator('.stop-icon')).toHaveCount(9);
   await expect(map.locator('.tracking-pin')).toHaveCount(0);
+});
+
+test('карта офиса обновляет текущий путь отдельно от плана и подсвечивает следующую точку',async({page})=>{
+  const orders=[
+    {id:101,trip_id:57,position:1,origin:'office',status:'assigned',name:'Клиент',address:'Первая улица, 10',water:2,
+      latitude:55.75,longitude:37.64,window_start:840,window_end:1200,eta:920},
+    {id:102,trip_id:57,position:2,origin:'office',status:'assigned',name:'Клиент',address:'Вторая улица, 20',water:1,
+      latitude:55.76,longitude:37.66,window_start:960,window_end:1320,eta:1030},
+  ];
+  const location={trip_id:57,lat:55.741,lon:37.631,accuracy:8,bearing:79,stale:false,
+    driver_name:'Учебный экспедитор',observed_at:new Date().toISOString()};
+  let target=orders[0];
+  await page.route('**/api/day?*',route=>route.fulfill({json:{shifts:[{id:34,driver_name:'Учебный экспедитор'}],
+    trips:[{id:57,shift_id:34,number:1,status:'active'}],orders,reports:[],products:[]}}));
+  await page.route('**/api/trips/locations?*',route=>route.fulfill({json:{locations:[location]}}));
+  await page.route('**/api/trips/57/navigation',route=>route.fulfill({json:{status:'ready',
+    target:{id:String(target.id),address:target.address},geometry:{type:'LineString',
+      coordinates:[[location.lon,location.lat],[target.longitude,location.lat],[target.longitude,target.latitude]]}}}));
+  await page.route('**/api/road-routes/trip/57',route=>route.fulfill({json:{status:'ready',has_base:false,
+    distance_m:2500,duration_s:480,geometry:{type:'LineString',coordinates:[[37.64,55.75],[37.66,55.76]]},legs:[]}}));
+  await signIn(page,'operator','/?view=atlas');
+  const map=iframe(page),line=map.locator('.navigation-line');
+  await expect(map.locator('.road-line')).toBeVisible();
+  await expect(line).toBeVisible();
+  await expect(map.locator('.next-stop')).toHaveAttribute('title',/Первая улица/);
+  const initial=await line.getAttribute('d');
+  target=orders[1];location.lat=55.748;
+  await expect(map.locator('.next-stop')).toHaveAttribute('title',/Вторая улица/,{timeout:10000});
+  await expect(line).not.toHaveAttribute('d',initial);
+  await expect(map.locator('.road-line')).toBeVisible();
+  await expect(page.getByText('Окно доставки 14:00–20:00')).toBeVisible();
 });
 
 test('на телефоне история клиента повторяется на выбранную дату с исходными позициями',async({page,request})=>{

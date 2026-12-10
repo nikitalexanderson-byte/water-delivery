@@ -14,11 +14,16 @@ import org.json.JSONObject
 internal data class RoadRow(val trip: JSONObject, val result: JSONObject, val retry: () -> Unit)
 
 @Composable
-internal fun roadRows(payload: JSONObject, base: MapBase, example: Boolean, repository: RoadRepository): List<RoadRow> {
+internal fun roadRows(payload: JSONObject, base: MapBase, example: Boolean, repository: RoadRepository,
+    previewTripId: Int? = null, previewRoad: JSONObject? = null, refreshRoute: () -> Unit = {}): List<RoadRow> {
     val trips = payload.getJSONArray("trips")
     val roads = JSONObject()
     val rows = List(trips.length()) { index ->
         val trip = trips.getJSONObject(index)
+        if (previewRoad != null && trip.getString("id") == previewTripId.toString()) {
+            roads.put(trip.getString("id"), previewRoad)
+            return@List RoadRow(trip, previewRoad, refreshRoute)
+        }
         val request = RoadRequest.from(trip, base, example)
         key(request) {
             var attempt by remember { mutableIntStateOf(0) }
@@ -51,7 +56,9 @@ internal fun RoadSummary(rows: List<RoadRow>, baseLabel: String) {
         Heading("Путь по дорогам")
         if (complete) {
             val baseName = baseLabel.substringBefore(',').trim()
-            val limits = if (ready.all { it.result.getBoolean("has_base") })
+            val limits = if (ready.any { it.result.optJSONArray("legs")?.optJSONObject(0)?.optString("from_id") == "origin" })
+                "Путь через оставшиеся остановки"
+            else if (ready.all { it.result.getBoolean("has_base") })
                 (if (baseName.isEmpty()) "База" else "База ($baseName)") + " → остановки → база"
             else "Между остановками рейсов"
             Muted("$limits. Без учёта разгрузки и ожидания.")
@@ -88,7 +95,7 @@ internal fun RoadSummary(rows: List<RoadRow>, baseLabel: String) {
 @Composable
 private fun RoadLegs(row: RoadRow) {
     val stops = row.trip.getJSONArray("stops")
-    val names = mutableMapOf("base" to "База")
+    val names = mutableMapOf("base" to "База", "origin" to "Начало маршрута")
     for (i in 0 until stops.length()) {
         val stop = stops.getJSONObject(i)
         names[stop.getString("id")] = "Точка ${stop.getInt("position")}"

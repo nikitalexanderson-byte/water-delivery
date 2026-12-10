@@ -4,6 +4,7 @@ import {isAndroidOffice} from './api';
 
 const categories=[['water','Полные бутыли','шт.'],['empty','Пустая тара','шт.'],['cash','Наличные','₽'],['bank','Безналичные','₽']];
 const display=(n,unit)=>unit==='₽'?money(n):n+' '+unit;
+const delta=(n,unit)=>(n>0?'+':'')+display(n,unit);
 
 export function Reports({reports,date,send,download,refresh,reception=null,readyForReception=[],onReceive}) {
   const receiver=reception!==null;
@@ -49,7 +50,8 @@ export function Reports({reports,date,send,download,refresh,reception=null,ready
     <article className="report-card panel"><header className="trip-head"><div><h2>{selected.driver_name}</h2><small>{selected.delivered_stops} точек · <span className="measure">{selected.delivered_water} бут.</span> · <span className="measure">{selected.sold_shells} ед.</span> новой тары</small></div>
       <span className={'pill '+(selected.matched?'good':'bad')}>{selected.matched?'Отчёт совпал':'Отчёт не совпал'}</span></header>
     <div className="table-scroll"><table><caption className="sr-only">{'Сверка смены '+selected.driver_name}</caption><thead><tr>{['Показатель','Ожидалось','Сдано','Разница'].map(x=><th key={x} scope="col">{x}</th>)}</tr></thead><tbody>
-    {categories.map(([key,label,unit])=><tr key={key}><th scope="row">{label}</th><td className="measure">{display(selected.expected[key],unit)}</td><td className="measure">{display(selected.actual[key],unit)}</td><td className={selected.difference[key]?'mismatch':'measure'}>{display(selected.difference[key],unit)}</td></tr>)}</tbody></table></div>
+    {categories.map(([key,label,unit])=><tr key={key}><th scope="row">{label}</th><td className="measure">{display(selected.expected[key],unit)}</td><td className="measure">{display(selected.actual[key],unit)}</td><td className={selected.difference[key]?'mismatch':'measure'}>{delta(selected.difference[key],unit)}</td></tr>)}</tbody></table></div>
+    {!selected.matched&&<p className="sub">Разница = «Сдано» минус «Ожидалось».</p>}
     {selected.stock_items?.length>0&&<div className="table-scroll"><table><caption className="stock-caption">Полные бутыли по брендам</caption><thead><tr>{['Бренд','Ожидалось','Сдано','Разница'].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{selected.stock_items.map(item=><tr key={item.product_id}><th scope="row">{item.name}</th><td className="measure">{item.expected} шт.</td><td className="measure">{item.actual} шт.</td><td className={item.difference?'mismatch':'measure'}>{item.difference} шт.</td></tr>)}</tbody></table></div>}
     {!receiver&&<p className="sub">Вознаграждение <span className="measure">{money(selected.earnings)}</span> · Не оплачено <span className="measure">{money(selected.unpaid)}</span> · Грузчик {Number((selected.loader_minutes/60).toFixed(2)).toLocaleString('ru-RU')} ч</p>}
     {selected.reviewed&&<p><span className="pill good">Проверено</span>{selected.reviewer_name&&<small> · {selected.reviewer_name}</small>}</p>}

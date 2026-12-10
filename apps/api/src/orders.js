@@ -7,6 +7,7 @@ import {planOrders,shiftSchedule} from './routing.js';
 import {orderLines,saveLines} from './products.js';
 import {currentLocations} from './tracking.js';
 import {tripStock} from './stock-items.js';
+import {deliveryAddress} from '../../../packages/delivery-address.js';
 
 const scheduleFields=new Set(['window_start','window_end','water','floor','lift','checkpoint','parking_minutes','has_cart','height_limit_mm']);
 
@@ -26,6 +27,7 @@ function sameDayConsent(data,config,now){
 }
 
 export async function createOrder(tx,user,data,config,now){
+  if(data.address)data=deliveryAddress(data);
   const basket=await orderLines(tx,data,user.team_id);
   const consent=sameDayConsent(data,config,now);
   let customer;
@@ -36,17 +38,18 @@ export async function createOrder(tx,user,data,config,now){
     customer=await one(tx,'INSERT INTO customers(name,phone,address,team_id) VALUES($1,$2,$3,$4) RETURNING *',
       [data.name,data.phone,data.address,user.team_id]);
   }
+  if(!data.address)data=deliveryAddress({...data,address:customer.address},{legacy:true});
   const result=await one(tx,`INSERT INTO orders(customer_id,name,phone,address,address_verified,date,window_start,window_end,
     water,new_shells,water_price,shell_price,category,payment_method,company,floor,lift,checkpoint,height_limit_mm,note,water_subtotal,
     alt_phone,entrance,unit,intercom,access_instructions,paid_entry,latitude,longitude,parking_minutes,has_cart,
-    can_deliver_today,early_delivery_date,early_window_start,early_window_end)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35) RETURNING id,total`,
+    can_deliver_today,early_delivery_date,early_window_start,early_window_end,created_by_driver_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36) RETURNING id,total`,
     [customer.id,data.name??customer.name,data.phone??customer.phone,data.address??customer.address,data.address_verified,data.date,data.window_start,
     data.window_end,basket.water,data.new_shells,basket.water_price,config.shellPrice,data.category,data.payment_method,data.company,
-    data.floor,data.lift,data.checkpoint,data.height_limit_mm??null,data.note,basket.water_subtotal,
+    data.floor??1,data.lift,data.checkpoint,data.height_limit_mm??null,data.note,basket.water_subtotal,
     data.alt_phone??'',data.entrance??'',data.unit??'',data.intercom??'',data.access_instructions??'',data.paid_entry??false,
     data.latitude??null,data.longitude??null,data.parking_minutes??0,data.has_cart??false,
-    consent.can_deliver_today,consent.early_delivery_date,consent.early_window_start,consent.early_window_end]);
+    consent.can_deliver_today,consent.early_delivery_date,consent.early_window_start,consent.early_window_end,user.role==='driver'?user.id:null]);
   await saveLines(tx,result.id,basket.lines);
   await audit(tx,user,'order.created',result.id);
   if(!data.auto_plan_today)return result;
@@ -173,7 +176,6 @@ export async function saveDriverRoute(tx,user,{trips,trip},plan,config){
 
 export async function allocate(tx,user,input,config,now){
   const {today,minute}=calendar(config,now);
-  ensure(input.date>=today,'Нельзя распределить заказы на прошедший день');
   const day=await dayView(tx,user,input.date,config,now,{includeCustomers:false});
   const smart=input.suggested_trip!=null;
   if(smart)ensure(input.date===today,'Обновите предложение. Дата изменилась.');
@@ -244,6 +246,7 @@ async function editOrder(tx,user,order,data,config,now){
   const contact=data.customer_id===order.customer_id?order:
     await one(tx,'SELECT name,phone,address FROM customers WHERE id=$1 AND team_id=$2',[data.customer_id,user.team_id]);
   ensure(contact,'Клиент не найден',404);
+  data=deliveryAddress({...data,address:data.address??contact.address});
   const address=data.address??contact.address;
   // Сохранённая отметка относится только к тому адресу, с которым она введена.
   const retainPoint=data.latitude===undefined && address===order.address;
@@ -252,7 +255,7 @@ async function editOrder(tx,user,order,data,config,now){
     address,address_verified:data.address_verified,date:data.date,
     latitude:retainPoint?order.latitude:data.latitude??null,longitude:retainPoint?order.longitude:data.longitude??null,
     window_start:data.window_start,window_end:data.window_end,new_shells:data.new_shells,category:data.category,
-    payment_method:data.payment_method,company:data.company,floor:data.floor,lift:data.lift,checkpoint:data.checkpoint,
+    payment_method:data.payment_method,company:data.company,floor:data.floor??order.floor,lift:data.lift,checkpoint:data.checkpoint,
     height_limit_mm:data.height_limit_mm??null,note:data.note,
     alt_phone:data.alt_phone??order.alt_phone,entrance:data.entrance??order.entrance,unit:data.unit??order.unit,
     intercom:data.intercom??order.intercom,access_instructions:data.access_instructions??order.access_instructions,

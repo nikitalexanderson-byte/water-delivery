@@ -162,16 +162,39 @@ export function createRoadRouter(settings,{fetchImpl=fetch,now=Date.now,sleep=wa
     pending.set(key,promise);
     return promise;
   }
-  async function route(stops,base){
+  async function route(stops,base,{allowPartial=false}={}){
     const has_base=coord([base.lon,base.lat]);
     if(!settings.enabled)return {status:'disabled',has_base,message:'Дорожная маршрутизация отключена.'};
-    if(stops.some(s=>!coord([s.lon,s.lat])))return {status:'missing_points',has_base,message:'Для части остановок не указаны координаты.'};
-    if(!stops.length||(!has_base && stops.length<2))return {status:'missing_points',has_base,message:'Недостаточно точек с координатами для автомобильного пути.'};
+    const missing=stops.filter(s=>!coord([s.lon,s.lat])).length;
+    if(missing&&!allowPartial)return {status:'missing_points',has_base,message:'Для части остановок не указаны координаты.'};
     const depot={id:'base',lat:base.lat,lon:base.lon};
     const points=has_base?[depot,...stops,depot]:stops;
+    const groups=[];
+    let group=[];
+    for(const point of points){
+      if(coord([point.lon,point.lat]))group.push(point);
+      else{
+        if(group.length>=2)groups.push(group);
+        group=[];
+      }
+    }
+    if(group.length>=2&&stops.length)groups.push(group);
+    if(!groups.length)return {status:'missing_points',has_base,message:'Недостаточно точек с координатами для автомобильного пути.'};
     try{
-      const result=await load(points.map(p=>[p.lon,p.lat]));
-      return {status:'ready',has_base,...result,legs:result.legs.map((leg,i)=>({...leg,from_id:String(points[i].id),to_id:String(points[i+1].id)}))};
+      const combined={geometry:{type:'LineString',coordinates:[]},distance_m:0,duration_s:0,breaks:[],approaches:[],legs:[]};
+      for(const segment of groups){
+        const result=await load(segment.map(p=>[p.lon,p.lat]));
+        const offset=combined.geometry.coordinates.length;
+        if(offset)combined.breaks.push(offset);
+        combined.breaks.push(...result.breaks.map(i=>i+offset));
+        combined.geometry.coordinates=combined.geometry.coordinates.concat(result.geometry.coordinates);
+        combined.approaches=combined.approaches.concat(result.approaches);
+        combined.legs.push(...result.legs.map((leg,i)=>({...leg,from_id:String(segment[i].id),to_id:String(segment[i+1].id)})));
+        combined.distance_m+=result.distance_m;
+        combined.duration_s+=result.duration_s;
+      }
+      return {status:missing?'partial':'ready',has_base,...combined,
+        ...(missing?{message:'Показаны участки между соседними точками с координатами.'}:{})};
     }catch(error){
       if(!(error instanceof RouteFailure))throw error;
       return {status:'unavailable',has_base,message:error.message};

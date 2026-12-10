@@ -31,7 +31,7 @@ export async function confirmShift(tx,user,id,config,now,input={}){
   await audit(tx,user,'shift.confirmed',id,{has_loader:hasLoader});
   return {ok:true,loader_changed:hasLoader!==shift.has_loader};
 }
-export async function startTrip(tx,user,id,input,config,now){
+export async function startTrip(tx,user,id,input,config,now,{withoutOrders=false}={}){
   const trip=await ownTrip(tx,user,id);
   const shift=await ownShift(tx,user,trip.shift_id);
   ensure(shift.date===calendar(config,now).today,'Рейс доступен для выезда в день смены');
@@ -42,7 +42,7 @@ export async function startTrip(tx,user,id,input,config,now){
   ensure(!previous || (previous.status==='returned' && input.actual_start>=previous.actual_return),'Сначала завершите предыдущий рейс');
   ensure(input.actual_start>=shift.start_min && input.actual_start<shift.end_min,'Выезд вне рабочего интервала');
   const plan=await one(tx,'SELECT COALESCE(sum(water),0)::int AS water FROM orders WHERE trip_id=$1',[id]);
-  ensure(plan.water>0 && input.water>=plan.water,'Недостаточно воды для точек рейса');
+  ensure((withoutOrders||plan.water>0) && input.water>=plan.water,'Недостаточно воды для точек рейса');
   const limit=maxTripWater(shift);
   ensure(input.water<=limit,`Загрузка превышает грузоподъёмность или лимит автомобиля. Максимум ${limit} бут.`);
   const required=await tripStock(tx,[id]);
@@ -54,6 +54,34 @@ export async function startTrip(tx,user,id,input,config,now){
   await recordItems(tx,load.id,counts,1);
   await audit(tx,user,'trip.started',id,input);
   return shift.id;
+}
+
+export async function startUnassignedTrip(tx,user,input,config,now){
+  const {today,minute}=calendar(config,now);
+  ensure(input.actual_start<=minute,'Время выезда ещё не наступило',400);
+  let shift=await one(tx,'SELECT * FROM shifts WHERE driver_id=$1 AND date=$2',[user.id,today]);
+  if(!shift){
+    const vehicle=await one(tx,`SELECT s.vehicle_id FROM shifts s JOIN vehicles v ON v.id=s.vehicle_id
+      WHERE s.driver_id=$1 AND s.date<$2 AND v.team_id=$3 ORDER BY s.date DESC,s.id DESC LIMIT 1`,
+      [user.id,today,user.team_id]);
+    ensure(vehicle,'Для первого самостоятельного выезда нужна машина, ранее назначенная вам оператором.');
+    ensure(!await one(tx,'SELECT 1 FROM shifts WHERE vehicle_id=$1 AND date=$2',[vehicle.vehicle_id,today]),
+      'Машина уже назначена на другую смену. Обратитесь к оператору.');
+    shift=await one(tx,`INSERT INTO shifts(date,driver_id,vehicle_id,start_min,end_min,has_loader,status)
+      VALUES($1,$2,$3,$4,1439,$5,'confirmed') RETURNING *`,[today,user.id,vehicle.vehicle_id,input.actual_start,input.has_loader??false]);
+    await audit(tx,user,'shift.created',shift.id,{self_started:true});
+  }else{
+    ensure(['pending','confirmed','active'].includes(shift.status),'Смена уже сдана.');
+    if(shift.status==='pending')await confirmShift(tx,user,shift.id,config,now,{has_loader:input.has_loader??shift.has_loader});
+  }
+  const trips=await rows(tx,'SELECT number,status FROM trips WHERE shift_id=$1 ORDER BY number',[shift.id]);
+  ensure(trips.every(t=>t.status==='returned'),'Сначала завершите запланированный или действующий рейс.');
+  const number=(trips.at(-1)?.number??0)+1;
+  ensure(number<=2,'В смене уже выполнены оба рейса.');
+  const trip=await one(tx,`INSERT INTO trips(shift_id,number,base_address,base_lat,base_lon)
+    VALUES($1,$2,$3,$4,$5) RETURNING id`,[shift.id,number,config.address,config.lat,config.lon]);
+  await startTrip(tx,user,trip.id,input,config,now,{withoutOrders:true});
+  return {id:trip.id,shift_id:shift.id};
 }
 
 export async function requestTripLoad(tx,user,id,input,config,now){

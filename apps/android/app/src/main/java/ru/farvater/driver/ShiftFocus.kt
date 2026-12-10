@@ -20,8 +20,8 @@ internal fun Day.focus(today: Boolean): ShiftFocus {
         else ShiftFocus("waiting")
     if (!today) return ShiftFocus("preview", current.id)
     if (current.status == "planned") return ShiftFocus("start", current.id)
-    val next =
-        stops.firstOrNull { it.tripId == current.id && it.status == "assigned" && !it.onSite }
+    val next = stops.filter { it.tripId == current.id && it.status == "assigned" && !it.onSite }
+        .let { assigned -> assigned.firstOrNull { it.arrived } ?: assigned.firstOrNull() }
     return next?.let { ShiftFocus("point", it.id) } ?: ShiftFocus("return", current.id)
 }
 

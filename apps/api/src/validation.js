@@ -31,7 +31,7 @@ export const order=z.object({customer_id:id.optional(), name:text.optional(),pho
   address:text.optional(),date,water:count.min(1).optional(),new_shells:count.default(0),water_price:price.optional(),
   items:basket.optional(),product_id:id.optional(),
   category:z.enum(['retail','wholesale']),payment_method:z.enum(['cash','bank']),company:z.string().trim().max(200).default(''),
-  ...windowFields,floor:z.number().int().min(-5).max(150).default(1),lift:z.boolean().default(true),
+  ...windowFields,floor:z.number().int().min(-5).max(150).optional(),lift:z.boolean().default(true),
   checkpoint:z.boolean().default(false),height_limit_mm:id.max(15000).nullish(),note:z.string().trim().max(1000).default(''),
   address_verified:z.boolean().default(false)})
   .refine(goodWindow,'Окончание окна должно быть позже начала')

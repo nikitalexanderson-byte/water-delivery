@@ -51,7 +51,7 @@ before(async () => {
   seededCounts = await inspectSeed();
   ({ today, tomorrow } = calendar(config));
   now = localTime('12:00');
-  server = createApp({ db, config:{...config,geocoder:{...config.geocoder,enabled:true},roadRouter:{...config.roadRouter,enabled:true}}, clock: () => now,
+  server = createApp({ db, config:{...config,geocoder:{...config.geocoder,enabled:true,minIntervalMs:0},roadRouter:{...config.roadRouter,enabled:true}}, clock: () => now,
     roadFetch:async url=>{
       const coordinates=decodeURIComponent(url.pathname.split('/').at(-1)).split(';').map(s=>s.split(',').map(Number));
       if(url.pathname.includes('/table/v1/')){
@@ -66,6 +66,10 @@ before(async () => {
     },
     placeFetch:async url=>{
       placeQueries.push([...url.searchParams]);
+      if(url.searchParams.get('q')==='Москва, Учебная улица, 19')return Response.json({features:[
+        {geometry:{type:'Point',coordinates:[37.61,55.72]},properties:{city:'Москва',street:'Учебная улица',housenumber:'19'}},
+        {geometry:{type:'Point',coordinates:[37.62,55.73]},properties:{city:'Москва',street:'Учебная улица',housenumber:'1'}},
+      ]});
       return Response.json({features:[{geometry:{type:'Point',coordinates:[20,10]},properties:{name:'Учебная улица'}}]});
     },
   }).listen(0, '127.0.0.1');
@@ -94,6 +98,96 @@ const deliveryAccess = {
   alt_phone:'+7 (000) 000-12-34', entrance:'Со двора', unit:'Офис 12А', intercom:'Ключ 42',
   access_instructions:'Охрана встречает у северных ворот', paid_entry:true,parking_minutes:6,has_cart:true,
 };
+
+test('Самостоятельный выезд открывает смену на знакомой машине, учитывает продажи и повтор запроса', async()=>{
+  const saved=now;
+  try{
+    now=new Date(localTime('12:00').getTime()+130*86400000);
+    const {today:date}=calendar(config,now);
+    const initial=await day('driver1',date);
+    assert.equal(initial.shifts.length,0);
+    const product=initial.products[0];
+    const load={actual_start:720,water:6,items:[{product_id:product.id,water:6}],has_loader:false};
+    const path='/trips/start-unassigned',key=randomUUID();
+    assert.equal((await http('POST',path,'operator',load,key)).status,403);
+    const [trip,retry]=await Promise.all([post('driver1',path,load,key),post('driver1',path,load,key)]);
+    assert.deepEqual(trip,retry);
+    assert.equal((await http('POST',path,'driver1',load,randomUUID())).status,409);
+    const sale=await post('driver1',`/trips/${trip.id}/sale`,{
+      new_customer:{name:'Выездной покупатель',phone:'+70000001230',address:'Новая улица, 21',category:'retail'},
+      product_id:product.id,water:2,new_shells:0,water_price:40000,payment_method:'cash',empty:2,paid:true});
+    const afterSale=await day('driver1',date);
+    assert.equal(afterSale.trips.length,1);
+    assert.equal(afterSale.trips[0].water_left,4);
+    assert.equal(afterSale.orders.find(order=>order.id===sale.id).address,'Новая улица, 21');
+    await post('driver1',`/trips/${trip.id}/return`,{actual_return:750});
+    const report=await post('driver1',`/shifts/${trip.shift_id}/settle`,
+      {water:4,items:[{product_id:product.id,water:4}],empty:2,cash:80000,bank:0,loader_minutes:0});
+    assert.equal(report.matched,true);
+  }finally{now=saved;}
+});
+
+test('Живой путь обрезается по движению, перестраивается при отклонении и меняет следующую цель', async()=>{
+  const saved=now;
+  try{
+    now=new Date(localTime('12:00').getTime()+129*86400000);
+    const {today:date}=calendar(config,now);
+    const {vehicles}=await success(http('GET','/resources','operator'));
+    const shift=await post('operator','/shifts',{date,driver_id:accounts.driver1.user.id,
+      vehicle_id:vehicles[0].id,start_min:500,end_min:1200});
+    await post('driver1',`/shifts/${shift.id}/confirm`,{});
+    for(const [index,lon] of [37.62,37.63,37.64].entries()){
+      const order=await post('operator','/orders',{...details(date),latitude:index===2?null:55.75,longitude:index===2?null:lon,
+        address:index===0?'Москва, Касимовская улица, 13, подъезд 3, кв. 109, этаж 4-й, домофон 130К4854':'Москва, Варшавское шоссе, 23'});
+      assert.equal((await post('operator','/plan',{date,order_id:order.id,shift_id:shift.id})).assigned,1);
+    }
+    const snapshot=await day('driver1',date);
+    const trip=snapshot.trips[0];
+    const planned=snapshot.orders.sort((a,b)=>a.position-b.position);
+    const first=planned[0],second=planned[1];
+    const mixed=snapshot.orders.find(order=>order.address.includes('Касимовская'));
+    assert.deepEqual([mixed.address,mixed.entrance,mixed.unit,mixed.floor,mixed.intercom],
+      ['Москва, Касимовская улица, 13','3','109',4,'130К4854']);
+    await post('driver1',`/trips/${trip.id}/start`,{actual_start:720,water:9});
+    const path=`/trips/${trip.id}/navigation`;
+    const read=(user='driver1')=>success(http('GET',path,user));
+    const loc=async(lat,lon)=>{
+      now=new Date(+now+10_000);
+      await post('driver1',`/trips/${trip.id}/location`,{lat,lon,accuracy:8,bearing:90,observed_at:now.toISOString()});
+    };
+    assert.equal((await http('GET',path,'driver2')).status,404);
+    assert.equal((await read()).status,'waiting_location');
+    const staticRoute=await success(http('GET',`/road-routes/trip/${trip.id}`,'operator'));
+    assert.equal(staticRoute.status,'partial');
+    assert.deepEqual(staticRoute.legs.map(leg=>[leg.from_id,leg.to_id]),[[String(first.id),String(second.id)]]);
+    const count=roadQueries.length;
+    const origin=first.longitude-.01;
+    await loc(55.75,origin);
+    const original=await read();
+    assert.equal(original.status,'ready');
+    assert.equal(original.target.id,String(first.id));
+    assert.deepEqual(original.geometry.coordinates[0],[origin,55.75]);
+    await loc(55.75,origin+.002);
+    const moving=await read('operator');
+    assert.ok(Math.abs(moving.geometry.coordinates[0][0]-(origin+.002))<1e-8);
+    assert.equal(roadQueries.length,count+1);
+    await loc(55.76,origin+.002);
+    const rerouted=await read();
+    assert.equal(roadQueries.length,count+2);
+    assert.deepEqual(rerouted.geometry.coordinates[0],[origin+.002,55.76]);
+    const latest=(await day('driver1',date)).orders.find(order=>order.id===first.id);
+    await post('driver1',`/orders/${first.id}/arrive`,{version:latest.version});
+    assert.equal((await read()).status,'arrived');
+    const arrived=(await day('driver1',date)).orders.find(order=>order.id===first.id);
+    await post('driver1',`/orders/${first.id}/deliver`,{version:arrived.version,empty:0,paid:true});
+    const next=await read();
+    assert.equal(next.target.id,String(second.id));
+    assert.equal(next.status,'ready');
+    assert.deepEqual(next.geometry.coordinates.at(-1),[second.longitude,second.latitude]);
+    now=new Date(+now+46_000);
+    assert.equal((await read()).status,'waiting_location');
+  }finally{now=saved;}
+});
 
 test('Фактический выезд и возврат пересчитывают ETA, отметка прибытия доступна только своему водителю', async()=>{
   const saved=now;
@@ -130,6 +224,12 @@ test('Фактический выезд и возврат пересчитыва
     const suggested=await success(http('GET',nextDelivery,'driver1'));
     assert.deepEqual([suggested.status,suggested.order_id,suggested.minutes,suggested.origin,suggested.estimated],
       ['ready',stop.id,5,'live',false]);
+    const position={lat:55.721,lon:37.621,accuracy:12};
+    const map=await post('driver1',nextDelivery,{position,include_road:true});
+    assert.deepEqual(map.origin_point,{lat:position.lat,lon:position.lon});
+    assert.deepEqual(map.remaining.map(p=>p.order_id),[stop.id]);
+    assert.deepEqual(map.road.legs.map(l=>[l.from_id,l.to_id]),[['origin',String(stop.id)],[String(stop.id),'base']]);
+    assert.deepEqual(map.road.geometry.coordinates[0],[position.lon,position.lat]);
     const key=randomUUID();
     assert.equal((await http('POST',arrival,'driver2',{version:stop.version},key)).status,404);
     await post('driver1',arrival,{version:stop.version},key);
@@ -187,6 +287,9 @@ test('Экспедитор выбирает первую точку до вые�
     const action={order_id:next.id,version:next.version};
     await post('driver1',endpoint,action);
     assert.equal((await ordered('operator'))[0].id,next.id);
+    const manual=await success(http('GET',inProgress,'driver1'));
+    assert.equal(manual.order_id,next.id);
+    assert.equal(manual.pinned,true);
     assert.equal((await http('POST',endpoint,'driver1',{...action,version:action.version-1},randomUUID())).status,409);
   }finally{now=initial;}
 });
@@ -379,6 +482,7 @@ test('Умный подбор учитывает свежую геопозици
 });
 
 test('Дорожный путь рабочего рейса доступен офису и только назначенному водителю после публикации',async()=>{
+  const baseline=roadQueries.length;
   const initial=now;
   const work=new Date(localTime('12:00').getTime()+55*86400000);
   now=work;
@@ -411,7 +515,7 @@ test('Дорожный путь рабочего рейса доступен о�
     assert.equal((await http('GET',path)).status,401);
     assert.equal((await http('GET',path,'driver1')).status,403);
     assert.equal((await http('GET',path,'driver2')).status,404);
-    assert.equal(roadQueries.length,1);
+    assert.equal(roadQueries.length,baseline+1);
     const office=await success(http('GET',path,'manager'));
     assert.equal(office.status,'ready');
     const positions=snapshot.orders.sort((x,y)=>x.position-y.position);
@@ -435,10 +539,11 @@ test('Дорожный путь рабочего рейса доступен о�
     assert.equal(await countOnDate('driver2'),0);
     assert.deepEqual((await ownArchive('driver1')).map(o=>o.id),[b.id,a.id]);
     assert.deepEqual(await ownArchive('driver2'),[]);
-    assert.equal(roadQueries.length,2);
+    assert.equal(roadQueries.length,baseline+2);
   }finally{now=initial;}
 });
 test('Адресный поиск доступен офису по запросу, передаёт Photon только адрес и размер выдачи',async()=>{
+  const observed=placeQueries.length;
   const endpoint='/places?q='+encodeURIComponent('Учебная улица');
   assert.equal((await http('GET',endpoint)).status,401);
   assert.equal((await http('GET',endpoint,'driver1')).status,403);
@@ -447,12 +552,30 @@ test('Адресный поиск доступен офису по запрос�
   for(const query of ['Учебная ул., 5, +7 (000) 000-00-00','Учебный проезд, 1, домофон: 123']){
     assert.equal((await http('GET','/places?q='+encodeURIComponent(query),'operator')).status,400);
   }
-  assert.equal(placeQueries.length,0);
+  assert.equal(placeQueries.length,observed);
   const result=await success(http('GET',endpoint+'&phone=70000000&intercom=1234','operator'));
   assert.deepEqual(result,{places:[{label:'Учебная улица',lat:10,lon:20}]});
   assert.deepEqual(await success(http('GET',endpoint,'dispatcher')),result);
   assert.deepEqual(await success(http('GET',endpoint,'manager')),result);
-  assert.deepEqual(placeQueries,[[['q','Учебная улица'],['limit','5']]]);
+  assert.deepEqual(placeQueries.slice(observed),[[['q','Учебная улица'],['limit','5']]]);
+});
+
+test('Заказ экспедитора на прошедшую дату доступен ему и оператору, координаты берутся только по зданию',async()=>{
+  const date=new Date(localTime('12:00').getTime()-86400000).toISOString().slice(0,10);
+  const address='Москва, Учебная улица, 19, кв. 21, код: #42, +7 (000) 000-12-34';
+  const before=placeQueries.length;
+  const payload={...details(date),address,address_verified:false,note:'Забрать документы на производстве'};
+  const created=await post('driver1','/driver-orders',payload);
+  assert.deepEqual(placeQueries.slice(before),[[['q','Москва, Учебная улица, 19'],['limit','5']]]);
+  for(const user of ['driver1','operator']){
+    const row=(await day(user,date)).orders.find(o=>o.id===created.id);
+    assert.deepEqual([row.status,row.latitude,row.longitude,row.address,row.note,row.intercom,row.unit],
+      ['pending',55.72,37.61,'Москва, Учебная улица, 19',payload.note,'#42','21']);
+  }
+  assert.ok(!(await day('driver2',date)).orders.some(o=>o.id===created.id));
+  assert.equal((await http('POST','/driver-orders','driver1',{...payload,customer_id:1},randomUUID())).status,400);
+  const office=await post('operator','/orders',payload);
+  assert.ok((await day('operator',date)).orders.some(o=>o.id===office.id&&o.latitude===55.72));
 });
 function checkAccess(order, expected = deliveryAccess) {
   assert.deepEqual(Object.fromEntries(Object.keys(expected).map(k=>[k,order[k]])),expected);

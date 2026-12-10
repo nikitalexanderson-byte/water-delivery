@@ -6,22 +6,28 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
-internal data class RoadPoint(val id: String, val lat: Double?, val lon: Double?)
+internal data class RoadPoint(val id: String, val lat: Double?, val lon: Double?) {
+    val located get() = lat != null && lon != null
+}
 
 internal data class RoadRequest(val path: String, val base: RoadPoint?, val stops: List<RoadPoint>) {
     val points = listOfNotNull(base) + stops + listOfNotNull(base)
+    val legs = points.zipWithNext().filter { (from, to) -> from.located && to.located }
 
     companion object {
         fun from(trip: JSONObject, base: MapBase, example: Boolean): RoadRequest {
             val path = "road-routes/" + (if (example) "example/" else "trip/") + trip.getString("id")
-            val depot = if (base.lat != null && base.lon != null) RoadPoint("base", base.lat, base.lon) else null
+            val stored = trip.optJSONObject("base")
+            val depot = if (stored == null) RoadPoint("base", base.lat, base.lon)
+                else RoadPoint("base", stored.optDouble("lat").takeIf { it in -90.0..90.0 },
+                    stored.optDouble("lon").takeIf { it in -180.0..180.0 })
             val array = trip.getJSONArray("stops")
             val stops = List(array.length()) { index ->
                 val stop = array.getJSONObject(index)
                 RoadPoint(stop.getString("id"), stop.optDouble("lat").takeIf { it in -90.0..90.0 },
                     stop.optDouble("lon").takeIf { it in -180.0..180.0 })
             }
-            return RoadRequest(path, depot, stops)
+            return RoadRequest(path, depot.takeIf { it.located }, stops)
         }
     }
 }
@@ -37,11 +43,12 @@ private fun JSONObject.matches(request: RoadRequest): Boolean {
         if (pair.optDouble(0) !in -180.0..180.0 || pair.optDouble(1) !in -90.0..90.0) return false
     }
     val legs = optJSONArray("legs") ?: return false
-    if (legs.length() != request.points.size - 1) return false
+    val pairs = request.legs
+    if (legs.length() != pairs.size) return false
     return (0 until legs.length()).all { i ->
         val leg = legs.optJSONObject(i)
-        leg?.optString("from_id") == request.points[i].id &&
-            leg.optString("to_id") == request.points[i + 1].id && leg.hasMetrics()
+        leg?.optString("from_id") == pairs[i].first.id &&
+            leg.optString("to_id") == pairs[i].second.id && leg.hasMetrics()
     }
 }
 
@@ -64,9 +71,10 @@ internal class RoadRepository(
         cache.clear()
     }
 
+    suspend fun navigation(tripId: Int): JSONObject = get("trips/$tripId/navigation")
+
     suspend fun load(request: RoadRequest): JSONObject {
-        if (request.stops.isEmpty() || request.points.size < 2 ||
-            request.stops.any { it.lat == null || it.lon == null })
+        if (request.stops.isEmpty() || request.legs.isEmpty())
             return json("status" to "missing_points")
         cache[request]?.takeIf { now() - it.at < 300_000 }?.let { return it.road }
         val started = session
@@ -85,7 +93,7 @@ internal class RoadRepository(
             return json("status" to "unavailable")
         }
         return when (response.optString("status")) {
-            "ready" -> {
+            "ready", "partial" -> {
                 if (session != started || !response.matches(request))
                     return json("status" to "unavailable")
                 val vertices = response.getJSONObject("geometry").getJSONArray("coordinates").length()

@@ -151,7 +151,7 @@ function Workspace({session,exit,theme,toggle}) {
     <main id="workspace" tabIndex="-1"><header className="page-head"><div><h1>{receiver?'Приёмка смен':tab==='orders'&&driver?'Мои заказы':titles[tab]}</h1>
       {date&&!global&&<p className="sub long-date">{new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(new Date(date+'T12:00:00'))}</p>}</div>
       <div className="actions page-actions">
-    {editable&&tab==='orders'&&<button className="primary" disabled={!day} onClick={()=>setDialog({kind:'new'})}><Icon name="plus"/>Новый заказ</button>}
+    {(editable||driver)&&tab==='orders'&&<button className="primary" disabled={!day} onClick={()=>setDialog({kind:'new'})}><Icon name="plus"/>Новый заказ</button>}
     {tab==='orders'&&<button disabled={!day} onClick={()=>setDialog({kind:'calendar'})}><Icon name="calendar"/>Календарь заказов</button>}
     {tab==='orders'&&user.role!=='driver'&&<button disabled={!config} onClick={()=>setDialog({kind:'team'})}><Icon name="customers"/>Команда</button>}
     {tab==='routes'&&administrator&&<button className="primary" disabled={!day} onClick={()=>setDialog({kind:'employee'})}><Icon name="plus"/>Добавить сотрудника</button>}
@@ -175,7 +175,8 @@ function Workspace({session,exit,theme,toggle}) {
   {day&&tab==='routes'&&<Dispatch key={date} day={day} date={date} config={config} canPlan={canPlan} get={get} send={send} refresh={refresh} onOpen={openOrder} onEdit={editable?editOrder:undefined}
     onCorrectStock={(trip,shift)=>setDialog({kind:'stock-correction',trip,shift})}/>}
   {day&&tab==='atlas'&&<React.Suspense fallback={<p role="status">Открываем карту рейсов…</p>}><RouteAtlas key={date+':'+demo} day={day} date={date} config={config} get={get} demo={demo} setDemo={next=>navigate('atlas',next)} onOpen={openOrder}
-    driver={driver} driverToday={driverToday} onDriverAction={openDriverAction}
+    driver={driver} driverToday={driverToday} onDriverAction={openDriverAction} response={response} send={send} reload={reloadDriverDay}
+    trackingActive={tracking.active} trackingFix={tracking.fix}
     locationControls={activeTrip&&<DriverTrackingPanel tracking={tracking}/>}
     onEdit={editable?id=>editOrder(day.orders.find(o=>o.id===id),true):undefined}/></React.Suspense>}
   {day&&tab==='report'&&<Reports key={date} reports={day.reports} date={date} send={send}
@@ -192,7 +193,7 @@ function Workspace({session,exit,theme,toggle}) {
   {dialog?.kind==='calendar'&&<OrderCalendar get={get} date={date} today={config.today} close={()=>setDialog(null)}
     choose={chosen=>{setDialog(null);setDate(chosen);setMessage('');}}
     open={order=>{setDate(order.date);setDialog({kind:'order',id:order.id});setMessage('');}}/>}
-  {day&&(dialog?.kind==='new'||dialog?.kind==='edit')&&<NewOrder date={dialog.kind==='edit'?dialog.previous.date:date} editing={dialog.kind==='edit'} previous={dialog.previous} locate={dialog.locate} get={get} products={day.products||[]} config={config} send={send} close={()=>setDialog(null)} saved={saved}/>}
+  {day&&(dialog?.kind==='new'||dialog?.kind==='edit')&&<NewOrder date={dialog.kind==='edit'?dialog.previous.date:date} editing={dialog.kind==='edit'} previous={dialog.previous} locate={dialog.locate} get={get} products={day.products||[]} config={config} send={send} close={()=>setDialog(null)} saved={saved} driver={driver}/>}
   {day&&dialog?.kind==='product'&&<ProductDialog product={dialog.product} send={send} close={()=>setDialog(null)} saved={note=>saved(date,note)}/>}
   {day&&dialog?.kind==='pump-price'&&<PumpPriceDialog pumpPrice={day.pump_price} send={send} close={()=>setDialog(null)} saved={note=>saved(date,note)}/>}
   {day&&dialog?.kind==='resources'&&<Resources date={date} get={get} send={send} close={()=>setDialog(null)} refresh={saved} canEditVehicles={administrator}/>}

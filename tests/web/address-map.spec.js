@@ -19,15 +19,10 @@ test('оператор находит адрес, уточняет отметк�
   const dialog=page.getByRole('dialog');
   await dialog.getByLabel('Имя или организация').fill('Учебная доставка с отметкой');
   await dialog.getByLabel('Телефон',{exact:true}).fill('+70000000067');
-  await dialog.getByLabel('Автоопределение адреса').uncheck();
-  await dialog.getByRole('button',{name:'Выбрать точку на карте'}).click();
-  await expect(dialog.getByRole('button',{name:'Найти на карте'})).toHaveCount(0);
-  await dialog.getByRole('button',{name:'Отмена выбора'}).click();
-  await dialog.getByLabel('Автоопределение адреса').check();
   await dialog.getByRole('button',{name:'Выбрать точку на карте'}).click();
   const map=page.frameLocator('iframe[title="Выбор точки доставки на карте"]');
   await expect(map.locator('#canvas')).toBeVisible();
-  await dialog.getByLabel('Населённый пункт, улица и дом').fill('Москва Красная площадь');
+  await dialog.getByLabel('Населённый пункт, улица и дом').fill('Москва Красная площадь, домофон 123, +7 (000) 000-00-00');
   expect(lookups).toBe(0);
   await dialog.getByRole('button',{name:'Найти на карте'}).click();
   await dialog.getByRole('button',{name:'Красная площадь, Москва'}).click();
@@ -35,6 +30,7 @@ test('оператор находит адрес, уточняет отметк�
   await dialog.getByRole('button',{name:'Использовать точку'}).click();
   await expect(dialog.getByLabel('Адрес доставки')).toHaveValue('Красная площадь, Москва');
   await dialog.getByRole('button',{name:'Уточнить точку на карте'}).click();
+  await dialog.locator('iframe[title="Выбор точки доставки на карте"]').scrollIntoViewIfNeeded();
   await map.locator('#canvas').click({position:{x:60,y:110}});
   await expect(dialog.locator('.address-map p[role=status]').last()).not.toContainText('55.753000, 37.621000');
   await dialog.getByRole('button',{name:'Использовать точку'}).click();

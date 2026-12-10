@@ -17,6 +17,8 @@ internal data class NextDelivery(
     val orderId: Int = 0, val version: Int = 0, val minutes: Int = 0, val eta: Int = 0,
     val origin: String = "", val estimated: Boolean = false, val reason: String = "",
     val missingAddresses: List<String> = emptyList(),
+    val remaining: List<RouteStop> = emptyList(), val originPoint: JSONObject? = null,
+    val road: JSONObject? = null, val pinned: Boolean = false,
 ) {
     companion object {
         fun parse(row: JSONObject) = NextDelivery(
@@ -26,9 +28,20 @@ internal data class NextDelivery(
             row.optJSONArray("missing_points")?.let { entries ->
                 List(entries.length()) { entries.getJSONObject(it).getString("address") }
             }.orEmpty(),
+            row.optJSONArray("remaining")?.let { entries ->
+                List(entries.length()) {
+                    val stop = entries.getJSONObject(it)
+                    RouteStop(stop.getInt("order_id"), stop.getInt("position"), stop.optInt("eta"),
+                        stop.optDouble("lat").takeIf { it in -90.0..90.0 },
+                        stop.optDouble("lon").takeIf { it in -180.0..180.0 })
+                }
+            }.orEmpty(),
+            row.optJSONObject("origin_point"), row.optJSONObject("road"), row.optBoolean("pinned"),
         )
     }
 }
+
+internal data class RouteStop(val orderId: Int, val position: Int, val eta: Int, val lat: Double?, val lon: Double?)
 
 @Composable
 internal fun NextDeliveryCard(
@@ -37,7 +50,7 @@ internal fun NextDeliveryCard(
 ) {
     val stop = stops.firstOrNull { it.id == result?.orderId && it.version == result.version }
     CardBlock {
-        Heading(if (active) "Ближайшая доступная доставка" else "Первая точка маршрута")
+        Heading(if (result?.pinned == true) "Выбранная первая точка" else if (active) "Ближайшая доступная доставка" else "Первая точка маршрута")
         if (result == null) Muted("Считаем время в пути…")
         else if (stop != null) {
             Text(stop.address)

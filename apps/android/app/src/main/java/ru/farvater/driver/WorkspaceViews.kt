@@ -60,7 +60,7 @@ internal fun ShiftView(
     val detail =
         when (task.kind) {
             "point" ->
-                point?.let { "${it.name} · окно ${clock(it.start)}–${clock(it.end)}" }.orEmpty()
+                point?.let { "Окно доставки ${clock(it.start)}–${clock(it.end)}" }.orEmpty()
             "confirm" ->
                 shift?.let { "${clock(it.start)}–${clock(it.end)} · ${it.vehicle}" }.orEmpty()
             "start" ->
@@ -139,6 +139,10 @@ internal fun ShiftView(
                 }
             }
         }
+    }
+    if (model.date == model.today && shift?.status != "closed" && day.trips.size < 2 &&
+        day.trips.all { it.status == "returned" }) {
+        Action("Начать рейс без заказов", !locked, Mark.Van) { run(ShiftFocus("start-unassigned")) }
     }
     if (day.trips.isNotEmpty()) DriverDayOverview(day)
     if (point != null && !point.arrived) CardBlock { NavigateTo(point.address, point.latitude, point.longitude) }
@@ -255,12 +259,14 @@ internal fun PointRow(point: Stop, next: Boolean, journal: Boolean = false, sele
                     if (point.onSite) "Продажа на месте · №${point.id}"
                     else if (journal) "Заказ №${point.id} · ${stopStatus(point)}"
                     else if (point.arrived && point.status == "assigned") "Прибытие отмечено"
-                    else if (next) "Следующая · ${clock(point.eta)}"
-                    else if (point.status == "assigned") clock(point.eta) else stopStatus(point),
+                    else if (next) "Следующая по плану"
+                    else if (point.status == "assigned") "Запланирована" else stopStatus(point),
                     style = MaterialTheme.typography.labelLarge,
                     color = if (next) colors.onSecondaryContainer else colors.onSurfaceVariant,
                 )
                 Text(point.address, fontWeight = FontWeight.SemiBold)
+                if (!point.onSite && point.status == "assigned")
+                    Text("Окно доставки ${clock(point.start)}–${clock(point.end)}", fontWeight = FontWeight.Medium)
                 Text(
                     if (point.onSite) "${point.name} · ${point.water} бут. · ${money(point.total)}"
                     else "${point.name} · ${point.water} бут.",
@@ -295,10 +301,9 @@ internal fun PointView(
         )
     if (stop.onSite) Muted("Продажа на месте · №${stop.id}")
     Heading(stop.address, true)
-    Text(
-        "${stop.name} · ${clock(stop.start)}–${clock(stop.end)}",
-        style = MaterialTheme.typography.titleMedium,
-    )
+    if (!stop.onSite) Text("Окно доставки ${clock(stop.start)}–${clock(stop.end)}",
+        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    if (stop.name.isNotBlank()) Muted(stop.name)
     if (activeStopTrip != null && stop.status == "delivered" && stop.shortBrands.isNotEmpty()) {
         val options = day.sales(trip)
         CardBlock {
@@ -357,9 +362,12 @@ internal fun PointView(
                 "Парковка · ${stop.parkingMinutes} мин".takeIf { stop.parkingMinutes > 0 },
                 "Есть тележка".takeIf { stop.hasCart },
                 stop.accessInstructions.takeIf { it.isNotBlank() },
-                stop.note.takeIf { it.isNotBlank() },
             )
         if (instructions.isNotEmpty()) Muted(instructions.joinToString(" · "))
+    }
+    if (stop.note.isNotBlank()) CardBlock {
+        Heading("Комментарий к доставке")
+        Text(stop.note)
     }
     if (error.isNotBlank()) Feedback(error, true)
     CardBlock {

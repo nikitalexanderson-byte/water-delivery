@@ -7,6 +7,7 @@ import {StopNavigation} from './StopNavigation';
 
 const operations = {
   confirm:'Подтвердить выход', start:'Начать рейс', arrive:'Прибыл',
+  'start-unassigned':'Начать рейс без заказов',
   deliver:'Подтвердить доставку', fail:'Проблема с доставкой',
   return:'Отметить возврат', settle:'Сдать тару и деньги', sale:'Продажа на месте',
 };
@@ -32,6 +33,7 @@ function operationInput(kind,target,form,products,shift) {
   switch (kind) {
     case 'confirm': return {has_loader:form.has('loader')};
     case 'start': return {actual_start:toMinutes(form.get('time')),items,water};
+    case 'start-unassigned': return {actual_start:toMinutes(form.get('time')),items,water,has_loader:form.has('loader')};
     case 'arrive': return {version:target.version};
     case 'deliver': return {version:target.version,items,new_shells:count('new_shells'),empty:count('empty'),paid:form.get('paid')==='yes'};
     case 'fail': return {version:target.version,reason:String(form.get('reason')).trim()};
@@ -42,6 +44,7 @@ function operationInput(kind,target,form,products,shift) {
 }
 
 function operationPath(kind,id) {
+  if(kind==='start-unassigned')return '/trips/start-unassigned';
   if (['confirm','settle'].includes(kind)) return '/shifts/'+id+'/'+kind;
   if(kind==='load-request')return '/trips/'+id+'/load-request';
   if (['start','return','sale','pump-sale'].includes(kind)) return '/trips/'+id+'/'+kind;
@@ -55,8 +58,10 @@ function Quantity({label,name,initial,min=0,max=10000,step=1,value,onChange}) {
 }
 
 function OperationForm({kind,target,shift,trips,config,products,busy,error,close,submit,receiver}) {
-  const [extraBrands,setExtraBrands]=useState(()=>(target.approved_load??[])
-    .filter(item=>item.water>0&&!target.stock_items.some(p=>p.product_id===item.product_id)).map(item=>item.product_id));
+  const standalone=kind==='start-unassigned';
+  const loading=kind==='start'||standalone;
+  const [extraBrands,setExtraBrands]=useState(()=>standalone?products.filter(p=>p.active).slice(0,1).map(p=>p.id):
+    (target.approved_load??[]).filter(item=>item.water>0&&!target.stock_items.some(p=>p.product_id===item.product_id)).map(item=>item.product_id));
   const [startCounts,setStartCounts]=useState(()=>{
     const planned=target.stock_items??[];
     const approved=new Map((target.approved_load??[]).map(item=>[item.product_id,item.water]));
@@ -71,9 +76,10 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
     Number(deliveryShells)*(target.shell_price??0);
   const deliveryComplete=deliveryItems.every(item=>deliveryCounts[item.product_id]!=='')&&deliveryShells!=='';
   const deliveryValid=deliveryComplete&&deliveryWater>0&&deliveryWater<=10000&&Number(deliveryShells)<=deliveryWater;
-  const spareOptions=kind==='start'?products.filter(p=>p.active&&!target.stock_items.some(item=>item.product_id===p.id)):[];
+  const spareOptions=loading?products.filter(p=>p.active&&!target.stock_items.some(item=>item.product_id===p.id)):[];
   const reserve=spareOptions.filter(p=>extraBrands.includes(p.id)).map(p=>({product_id:p.id,name:p.name,reserved_water:0}));
-  const stock = kind==='start'?[...target.stock_items,...reserve]:kind==='settle'?shiftStock(trips):[];
+  const stock = loading?[...target.stock_items,...reserve]:kind==='settle'?shiftStock(trips):[];
+  const hasLoad=stock.some(item=>Number(startCounts[item.product_id])>0);
   const smaller=kind==='start'&&stock.some(p=>Number(startCounts[p.product_id]??0)<p.reserved_water);
   const review=kind==='start'?target.load_review:null;
   const now = new Intl.DateTimeFormat('ru-RU',{timeZone:config.timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
@@ -89,16 +95,18 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
     }}>
       <div className="form-body"><div className="form-grid">
         {stop&&<p className="wide sub">{target.address}</p>}
-        {kind==='confirm'&&<label className="check wide"><input type="checkbox" name="loader" defaultChecked={shift.has_loader}/>С грузчиком</label>}
-        {(kind==='start'||kind==='return')&&<Field label={kind==='start'?'Фактическое время выезда':'Фактическое время возврата'} wide>
+        {(kind==='confirm'||(standalone&&(!shift||shift.status==='pending')))&&
+          <label className="check wide"><input type="checkbox" name="loader" defaultChecked={shift?.has_loader}/>С грузчиком</label>}
+        {(loading||kind==='return')&&<Field label={loading?'Фактическое время выезда':'Фактическое время возврата'} wide>
           <input type="time" name="time" defaultValue={now}
-            min={smaller?undefined:minuteText(kind==='start'?shift.start_min:target.actual_start)}
-            max={kind==='start'&&!smaller?minuteText(shift.end_min-1):undefined} required={!smaller}/>
+            min={smaller||(!shift&&standalone)?undefined:minuteText(loading?shift.start_min:target.actual_start)}
+            max={loading&&shift&&!smaller?minuteText(shift.end_min-1):undefined} required={!smaller}/>
         </Field>}
         {stock.map(p=><Quantity key={p.product_id}
           label={p.name+(kind==='start'?' · фактически загружено, полные бутыли (по плану '+p.reserved_water+')':' · полные бутыли')}
-          name={'product-'+p.product_id} value={kind==='start'?startCounts[p.product_id]??0:undefined}
-          onChange={kind==='start'?value=>setStartCounts(counts=>({...counts,[p.product_id]:value})):undefined}/>)}
+          name={'product-'+p.product_id} value={loading?startCounts[p.product_id]??(standalone?'':0):undefined}
+          onChange={loading?value=>setStartCounts(counts=>({...counts,[p.product_id]:value})):undefined}/>)}
+        {standalone&&<p className="sub wide">После доставки используйте «Продажа на месте», чтобы записать адрес, выдачу воды, тару и оплату.</p>}
         {kind==='start'&&<p className="sub wide">По плану {target.planned_water} бут.{shift.start_load_default!=null&&` Лимит машины ${shift.start_load_default} бут.`} Укажите всё, что фактически загрузили, включая запас.</p>}
         {smaller&&<p className="notice wide">Воды меньше, чем нужно по плану. Отправьте новое количество оператору на согласование.</p>}
         {review?.status==='pending'&&<p className="notice wide">Запрошено {review.water} бут. Ожидается согласование оператора.</p>}
@@ -128,7 +136,7 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
         </>}
       </div>{error&&<p className="error" role="alert">{error}</p>}</div>
       <footer className="dialog-footer"><button type="button" onClick={close} disabled={busy}>Закрыть</button>
-        <button className="primary" disabled={busy||(kind==='deliver'&&!deliveryValid)||(!smaller&&review?.status==='pending')}>
+        <button className="primary" disabled={busy||(standalone&&!hasLoad)||(kind==='deliver'&&!deliveryValid)||(!smaller&&review?.status==='pending')}>
           {busy?'Сохраняем…':smaller?'Запросить согласование':label}</button></footer>
     </form>
   </Dialog>;
@@ -494,16 +502,19 @@ function DriverNextDelivery({trip,orders,get,send,reload,onOpen}) {
 export function DriverShift({day,date,config,get,send,reload,onOpen,onMap,open}) {
   const [selected,setSelected] = useState(null);
   const shift = day.shifts.find(s=>s.id===selected)??day.shifts[0];
+  const today = date===config.today;
+  const startUnassigned=()=>open('start-unassigned',{shift_id:shift?.id,stock_items:[]});
   if (!shift) return <section className="panel"><Empty title="Смена на эту дату не назначена"
-    detail="Сверьте дату и уточните у куратора, на какую смену вы назначены."/></section>;
+    detail={today?'Самостоятельный выезд доступен на машине, ранее назначенной вам оператором.':
+      'Сверьте дату и уточните у куратора, на какую смену вы назначены.'}/>
+    {today&&<button className="primary" onClick={startUnassigned}>Начать рейс без заказов</button>}</section>;
 
   const trips = day.trips.filter(t=>t.shift_id===shift.id).sort((a,b)=>a.number-b.number);
   const active = trips.find(t=>t.status==='active');
   const planned = trips.find(t=>t.status==='planned');
   const report = day.reports.find(r=>r.shift_id===shift.id);
   const activeStops = day.orders.filter(o=>o.trip_id===active?.id&&o.status==='assigned'&&o.origin!=='on_site').sort((a,b)=>a.position-b.position);
-  const next=activeStops[0];
-  const today = date===config.today;
+  const next=activeStops.find(order=>order.arrived_at)??activeStops[0];
   const route=trips.find(t=>t.status!=='returned');
   const showRoute=(today||date===config.tomorrow)&&shift.published&&route&&
     day.orders.some(o=>o.trip_id===route.id&&o.status==='assigned'&&o.origin!=='on_site');
@@ -516,6 +527,8 @@ export function DriverShift({day,date,config,get,send,reload,onOpen,onMap,open})
         {day.shifts.map(s=><option key={s.id} value={s.id}>{s.vehicle_name} · {minuteText(s.start_min)}–{minuteText(s.end_min)}</option>)}
       </select></Field>}
       <div className="actions">
+        {today&&shift.status!=='closed'&&!active&&!planned&&trips.length<2&&
+          <button onClick={startUnassigned}>Начать рейс без заказов</button>}
         {date>=config.today&&shift.status==='pending'&&<button className="primary" onClick={()=>open('confirm',shift)}>Подтвердить выход</button>}
         {today&&!active&&planned&&['confirmed','active'].includes(shift.status)&&
           <button className="primary" onClick={()=>open('start',planned)}>Проверить загрузку и выехать</button>}
@@ -543,10 +556,10 @@ export function DriverShift({day,date,config,get,send,reload,onOpen,onMap,open})
         <span className="pill assigned">{tripStates[trip.status]}</span></header>
         <ol className="driver-stops">{stops.map(order=><li key={order.id}><div className="driver-stop-head">
           <div><button className="link-button" onClick={()=>onOpen(order.id)}>Заказ №{order.id} · {order.address}</button>
-          <p className="sub">{minuteText(order.window_start)}–{minuteText(order.window_end)} · {order.water} бут. · {money(order.total)} · {order.payment_method==='cash'?'наличные':'безнал'}</p>
+          <p className="sub">Окно доставки {minuteText(order.window_start)}–{minuteText(order.window_end)} · {order.water} бут. · {money(order.total)} · {order.payment_method==='cash'?'наличные':'безнал'}</p>
           <CustomerSaleTotal trip={trip} orderId={order.id}/></div>
           <Status status={order.status}/></div>
-          {next?.id===order.id&&<p className="sub">Следующая по плану · {minuteText(order.eta)}</p>}
+          {next?.id===order.id&&<p className="sub">Следующая по плану · расчётное прибытие {minuteText(order.eta)}</p>}
           {order.arrived_at&&<p className="sub">Прибытие отмечено</p>}
           <DriverStopActions order={order} trip={trip} products={day.products} today={today} open={open}/>
         </li>)}</ol>

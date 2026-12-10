@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {SearchField} from './ui';
+import {splitDeliveryAddress} from '../../../packages/delivery-address.js';
 
 const valid=(lat,lon)=>Number.isFinite(lat)&&Math.abs(lat)<=90&&Number.isFinite(lon)&&Math.abs(lon)<=180;
 const display=point=>point.lat.toFixed(6)+', '+point.lon.toFixed(6);
@@ -25,12 +26,16 @@ export function AddressMap({config,get,latitude,longitude,save,close,automatic=t
     return ()=>{window.removeEventListener('message',pick);search.current?.abort();};
   },[]);
   useEffect(()=>{
+    if(!point&&automatic&&config.geocoder_enabled!==false&&address.trim().length>=3)find();
+    frame.current?.scrollIntoView({block:'center',inline:'nearest'});
+  },[]);
+  useEffect(()=>{
     if(ready)frame.current?.contentWindow?.FarvaterMap?.render({picker:true,picked:point,pickRequest:jump,trips:[],
       base:{lat:config.base_lat,lon:config.base_lon,label:config.base_address},
       tilesEnabled:config.map_tiles_enabled,theme:document.documentElement.dataset.theme});
   },[config,ready,point,jump]);
   async function find(){
-    const term=query.trim();
+    const term=splitDeliveryAddress(query).address;
     if(term.length<3)return;
     search.current?.abort();
     const controller=new AbortController();

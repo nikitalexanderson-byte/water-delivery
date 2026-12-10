@@ -35,6 +35,9 @@ internal data class DeviceFix(
     fun ageSeconds(now: Long) = ((now - elapsed).coerceAtLeast(0) / 1000)
 }
 
+internal fun DeviceFix?.routePosition(): org.json.JSONObject? =
+    this?.takeIf { it.accuracy <= 100 && it.ageSeconds(SystemClock.elapsedRealtime()) < 45 }?.json()
+
 internal fun usableFix(
     lat: Double,
     lon: Double,
@@ -60,7 +63,7 @@ private enum class PositionState {
 
 @SuppressLint("MissingPermission")
 @Composable
-internal fun LocatedMap(render: @Composable (DeviceFix?, Int) -> Unit) {
+internal fun LocatedMap(followRoute: Boolean = false, render: @Composable (DeviceFix?, Int) -> Unit) {
     val ctx = LocalContext.current
     val manager = remember(ctx) { ctx.getSystemService(LocationManager::class.java) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -101,6 +104,14 @@ internal fun LocatedMap(render: @Composable (DeviceFix?, Int) -> Unit) {
                     Manifest.permission.ACCESS_FINE_LOCATION,
                 )
             )
+    }
+    DisposableEffect(lifecycle, followRoute) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START && followRoute && !active &&
+                permitted(Manifest.permission.ACCESS_FINE_LOCATION)) start()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
     DisposableEffect(active, request, lifecycle) {
         var listener: LocationListener? = null

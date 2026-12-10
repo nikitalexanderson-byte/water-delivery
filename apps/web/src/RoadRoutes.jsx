@@ -79,7 +79,8 @@ export function RoadSummary({road,retry}){
         <span>По дорогам <strong className="measure">{kilometers(road.distance_m)}</strong></span>
         <span>В движении <strong className="measure">{drivingTime(road.duration_s)}</strong></span>
       </div>
-      <p>{road.has_base?'От базы с возвратом на базу.':'Между остановками.'} Время без учёта пробок, остановок и разгрузки.</p></>:
+      <p>{road.legs?.[0]?.from_id==='origin'?'Путь через оставшиеся остановки.':
+        road.has_base?'От базы с возвратом на базу.':'Между остановками.'} Время без учёта пробок, остановок и разгрузки.</p></>:
       <span>{road?(road.message||messages[road.status]||messages.unavailable):'Рассчитываем путь по дорогам…'}</span>}
     </div>
     {road?.status==='unavailable'&&<button type="button" onClick={retry}>Повторить расчёт</button>}

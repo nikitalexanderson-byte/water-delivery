@@ -164,7 +164,10 @@ internal fun OperationDialog(
     serverError: String,
     submit: (String, JSONObject, String) -> Unit,
 ) {
-    val shift = day?.shift ?: return
+    if (day == null) return
+    val standalone = kind == "start-unassigned"
+    val shift = day.shift
+    if (!standalone && shift == null) return
     val trip = day.trips.find { it.id == id }
     val stop = day.stops.find { it.id == id }
     if (kind == "deliver") {
@@ -173,20 +176,21 @@ internal fun OperationDialog(
         }
         return
     }
-    val loading = kind == "start"
+    val loading = kind == "start" || standalone
     val stock = if (loading) trip?.stock.orEmpty() else day.trips.flatMap { it.stock }
     val brands = brandCounts(day.products, stock, loading)
     val plannedBrands = defaultBrandIds(stock, loading)
     val approved = if (loading) trip?.approvedLoad.orEmpty() else emptyMap()
-    val defaults = plannedBrands + approved.filterValues { it > 0 }.keys
+    val defaults = if (standalone) brands.take(1).map { it.id }.toSet()
+        else plannedBrands + approved.filterValues { it > 0 }.keys
     var added by rememberSaveable(kind, id) { mutableStateOf(arrayListOf<Int>()) }
     val visible = brands.filter { it.id in defaults || it.id in added }
     var values by
         rememberSaveable(kind, id, brands.map { it.id }, approved) {
             mutableStateOf(ArrayList(brands.map { row ->
-                if (!loading) ""
+                if (!loading || standalone) ""
                 else (approved[row.id] ?: if (plannedBrands.size == 1 && row.id in plannedBrands)
-                    shift.defaultLoad ?: shift.bottleLimit ?: row.expected else row.expected).toString()
+                    shift?.defaultLoad ?: shift?.bottleLimit ?: row.expected else row.expected).toString()
             }))
         }
     val entered = enteredStock(visible, visible.map { row -> values[brands.indexOfFirst { it.id == row.id }] }, false)
@@ -195,12 +199,14 @@ internal fun OperationDialog(
     var empty by rememberSaveable { mutableStateOf("") }
     var cash by rememberSaveable { mutableStateOf("") }
     var bank by rememberSaveable { mutableStateOf("") }
-    var loader by rememberSaveable { mutableStateOf(if (shift.loader) "" else "0") }
+    var loader by rememberSaveable { mutableStateOf(if (shift?.loader == true) "" else "0") }
+    var withLoader by rememberSaveable { mutableStateOf(shift?.loader == true) }
     var reason by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf("") }
     val title =
         when (kind) {
             "start" -> "Загрузка и выезд"
+            "start-unassigned" -> "Выезд без заказов"
             "return" -> "Возврат на базу"
             "fail" -> "Проблема с доставкой"
             else -> "Сдача смены"
@@ -208,6 +214,7 @@ internal fun OperationDialog(
     val action =
         when (kind) {
             "start" -> if (smaller) "Запросить согласование" else "Начать рейс"
+            "start-unassigned" -> "Начать рейс"
             "return" -> "Зафиксировать возврат"
             "fail" -> "Сообщить оператору"
             else -> "Сдать тару и деньги"
@@ -244,6 +251,14 @@ internal fun OperationDialog(
                                 json("actual_start" to minutes, "water" to full, "items" to items),
                                 "Выезд сохранён",
                             )
+                    }
+                "start-unassigned" ->
+                    when {
+                        full == null || full == 0 -> error = "Введите количество загруженных бутылей по брендам"
+                        minutes == null -> error = "Введите время выезда в формате чч:мм"
+                        else -> submit("trips/start-unassigned",
+                            json("actual_start" to minutes, "water" to full, "items" to items, "has_loader" to withLoader),
+                            "Рейс без заказов начат")
                     }
                 "return" ->
                     when {
@@ -299,13 +314,15 @@ internal fun OperationDialog(
         error = error.ifBlank { serverError },
     ) {
         when (kind) {
-            "start",
+            "start", "start-unassigned",
             "settle" -> {
                 CardBlock {
                     Heading(if (loading) "Фактическая загрузка" else "Возврат воды")
-                    if (loading) {
+                    if (standalone) {
+                        Muted("После выдачи воды отметьте адрес, тару и оплату через «Заказ на месте».")
+                    } else if (loading) {
                         Muted("Рейс ${trip?.number} · план ${trip?.plannedWater} бут. Укажите все фактически загруженные бутыли, включая запас.")
-                        (shift.defaultLoad ?: shift.bottleLimit)?.let { Muted("Лимит машины · $it бут.") }
+                        (shift?.defaultLoad ?: shift?.bottleLimit)?.let { Muted("Лимит машины · $it бут.") }
                         if (smaller) Muted("Загрузка меньше плана. Отправьте новое количество оператору.")
                         if (trip?.loadReviewStatus == "pending") Muted("Изменение загрузки ждёт согласования оператора.")
                     }
@@ -317,7 +334,8 @@ internal fun OperationDialog(
                             values[index],
                             { v -> values = ArrayList(values).apply { set(index, v) } },
                             hint =
-                                if (loading) "По плану · ${row.expected} бут."
+                                if (standalone) "Загружено"
+                                else if (loading) "По плану · ${row.expected} бут."
                                 else "По учёту · ${row.expected} бут.",
                             suffix = "бут.",
                         )
@@ -357,7 +375,13 @@ internal fun OperationDialog(
                     CardBlock {
                         Heading("Выезд")
                         TimeField("Фактическое время", time) { time = it }
-                        Muted("Рабочее время · ${clock(shift.start)}–${clock(shift.end)}")
+                        if (shift != null) Muted("Рабочее время · ${clock(shift.start)}–${clock(shift.end)}")
+                        if (standalone && (shift == null || shift.status == "pending")) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = withLoader, onCheckedChange = { withLoader = it })
+                                Text("С грузчиком")
+                            }
+                        }
                     }
                 else {
                     CardBlock {
@@ -381,7 +405,7 @@ internal fun OperationDialog(
                             suffix = "₽",
                         )
                     }
-                    if (shift.loader)
+                    if (shift?.loader == true)
                         CardBlock {
                             Heading("Грузчик")
                             Input("Время работы", loader, { loader = it }, suffix = "мин")

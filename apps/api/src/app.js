@@ -12,7 +12,7 @@ import {createPlaceSearch,PlaceSearchError} from './places.js';
 import {createRoadRouter,exampleStops,tripStops} from './road-routes.js';
 import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,refreshShiftPlan,suggestAssignments,decideTripLoad} from './orders.js';
 import {prepareDriverRoute,applyDriverRoute} from './driver-route.js';
-import {ownTrip,confirmShift,startTrip,correctTripStock,requestTripLoad,arrive,deliver,returnTrip,sellPump,settle} from './execution.js';
+import {ownTrip,confirmShift,startTrip,startUnassignedTrip,correctTripStock,requestTripLoad,arrive,deliver,returnTrip,sellPump,settle} from './execution.js';
 import {reportCsv} from './csv.js';
 import {catalog,createProduct,editProduct} from './products.js';
 import {failDelivery,onSiteSale} from './outcomes.js';
@@ -20,6 +20,8 @@ import {beginSession,inviteMember,joinTeam,members,register,staffActivity,teamUs
 import * as v from './validation.js';
 import {appRelease} from './app-release.js';
 import {currentLocations,updateLocation} from './tracking.js';
+import {createLiveNavigation,navigationContext} from './live-navigation.js';
+import {splitDeliveryAddress} from '../../../packages/delivery-address.js';
 import {addBase,chooseBase,teamBases,trainingDepot} from './bases.js';
 import {prepareTrafficForecast,forecastRouting} from './traffic-forecast.js';
 import {maxTripWater} from './routing.js';
@@ -42,6 +44,9 @@ const locationSample=z.object({lat:z.number().min(-90).max(90),lon:z.number().mi
   accuracy:z.number().min(0).max(10000),bearing:z.number().min(0).lt(360).nullable()}).and(z.union([
     z.object({age_ms:z.number().int().min(0).max(45000)}),z.object({observed_at:z.iso.datetime()}),
   ]));
+const routePosition=z.object({lat:z.number().min(-90).max(90),lon:z.number().min(-180).max(180),
+  accuracy:z.number().min(0).max(100)});
+const routePreview=z.object({position:routePosition.optional(),include_road:z.boolean().default(false)});
 const baseInput=z.object({address:z.string().trim().max(300),lat:z.number().min(-90).max(90).nullable(),
   lon:z.number().min(-180).max(180).nullable()}).refine(p=>(p.lat===null)===(p.lon===null),'Укажите широту и долготу вместе.');
 
@@ -55,6 +60,7 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
   const getAppRelease=appRelease(settings.apkDownloadPath);
   const searchPlaces=createPlaceSearch(settings.geocoder,{fetchImpl:placeFetch});
   const roadRoute=createRoadRouter(settings.roadRouter,{fetchImpl:roadFetch});
+  const liveNavigation=createLiveNavigation(roadRoute,clock);
   const config={...settings,routing:{...settings.routing,mapProvider:roadRoute.planningMap(settings,settings.routing)}};
   app.disable('x-powered-by');
   if(config.trustProxyHops)app.set('trust proxy',config.trustProxyHops);
@@ -194,19 +200,34 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
       await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       return tripStops(tx,req.user,id,config,clock());
     });
-    res.json(await roadRoute(stops,base??teamConfig(req.user)));
+    res.json(await roadRoute(stops,base??teamConfig(req.user),{allowPartial:true}));
   });
   app.get('/api/trips/locations',async(req,res)=>{
     const date=v.date.parse(req.query.date);
     res.json({locations:await db.transaction(tx=>currentLocations(tx,req.user,date,clock()))});
+  });
+  app.get('/api/trips/:id/navigation',async(req,res)=>{
+    const id=idOf(req),now=clock();
+    const context=await db.transaction(tx=>navigationContext(tx,req.user,id,teamConfig(req.user),now));
+    res.json(await liveNavigation(id,context));
   });
   app.get('/api/trips/:id/next-delivery',async(req,res)=>{
     ensure(drivers.includes(req.user.role),denied,403);
     const {response}=await prepareDriverRoute({db,user:req.user,id:idOf(req),config:teamConfig(req.user),now:clock(),road:roadRoute});
     res.json(response);
   });
-  action('/trips/:id/route-order',drivers,z.object({order_id:v.id,version:v.id}),
-    (tx,user,input,req,prepared)=>applyDriverRoute(tx,user,idOf(req),teamConfig(user),clock(),prepared),
+  app.post('/api/trips/:id/next-delivery',async(req,res)=>{
+    ensure(drivers.includes(req.user.role),denied,403);
+    const input=routePreview.parse(req.body);
+    const id=idOf(req);
+    if(input.include_road)await repairTripPoints(req.user,id);
+    const {response}=await prepareDriverRoute({db,user:req.user,id,config:teamConfig(req.user),now:clock(),
+      road:roadRoute,position:input.position,includeRoad:input.include_road});
+    res.json(response);
+  });
+  action('/trips/:id/route-order',drivers,z.object({order_id:v.id,version:v.id,position:routePosition.optional(),
+    automatic:z.boolean().default(false)}),
+    (tx,user,input,req,prepared)=>applyDriverRoute(tx,user,idOf(req),teamConfig(user),clock(),prepared,input.automatic),
     {repeat:true,prepare:(user,input,req)=>prepareDriverRoute({
       db,user,id:idOf(req),config:teamConfig(user),now:clock(),road:roadRoute,input,
     })});
@@ -223,6 +244,61 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     if(user?.team_id===1&&!user.base_address&&user.base_lat==null)return config;
     const settings={...config,address:user?.base_address??'',lat:user?.base_lat??null,lon:user?.base_lon??null};
     return {...settings,routing:{...settings.routing,mapProvider:roadRoute.planningMap(settings,settings.routing)}};
+  }
+  async function buildingFor(address){
+    if(!config.geocoder.enabled||!address)return null;
+    const clean=splitDeliveryAddress(address).address;
+    if(!v.placeQuery.safeParse(clean).success)return null;
+    try {return await searchPlaces.building(clean);}
+    catch(error){if(error instanceof PlaceSearchError)return null;throw error;}
+  }
+  const geocodeAttempts=new Map();
+  async function repairTripPoints(user,id){
+    if(!config.geocoder.enabled)return;
+    const orders=await db.transaction(tx=>rows(tx,`SELECT o.id,o.version,o.address FROM orders o
+      JOIN trips t ON t.id=o.trip_id JOIN shifts s ON s.id=t.shift_id JOIN accounts a ON a.id=s.driver_id
+      WHERE t.id=$1 AND t.status='active' AND a.id=$2 AND a.team_id=$3 AND o.status='assigned'
+      AND o.origin='office' AND o.latitude IS NULL ORDER BY o.position,o.id`,[id,user.id,user.team_id]));
+    const now=Date.now();
+    const order=orders.find(o=>(geocodeAttempts.get(o.id)?.until??0)<=now||geocodeAttempts.get(o.id)?.address!==o.address);
+    if(!order)return;
+    if(geocodeAttempts.size>=1000)geocodeAttempts.delete(geocodeAttempts.keys().next().value);
+    geocodeAttempts.set(order.id,{address:order.address,until:now+60_000});
+    const point=await buildingFor(order.address);
+    if(!point)return;
+    await db.transaction(async tx=>{
+      await writeLock(tx);
+      await tx.query(`UPDATE orders SET latitude=$3,longitude=$4,version=version+1
+        WHERE id=$1 AND version=$2 AND latitude IS NULL AND trip_id=$5 AND status='assigned'`,
+        [order.id,order.version,point.lat,point.lon,id]);
+    });
+  }
+  async function prepareOrderPoint(user,input,req){
+    if(input.latitude!=null)return null;
+    const id=req.method==='PATCH'?idOf(req):null;
+    const stored=await db.transaction(async tx=>({
+      order:id==null?null:await one(tx,`SELECT o.address,o.customer_id,o.latitude FROM orders o
+        JOIN customers c ON c.id=o.customer_id WHERE o.id=$1 AND c.team_id=$2`,[id,user.team_id]),
+      customer:!input.address&&input.customer_id?await one(tx,'SELECT address FROM customers WHERE id=$1 AND team_id=$2',
+        [input.customer_id,user.team_id]):null,
+    }));
+    const address=input.address??(stored.order?.customer_id===input.customer_id?stored.order?.address:null)??stored.customer?.address;
+    if(stored.order?.latitude!=null&&splitDeliveryAddress(address).address===splitDeliveryAddress(stored.order.address).address)return null;
+    return buildingFor(address);
+  }
+  function withOrderPoint(input,point){
+    return point?{...input,latitude:point.lat,longitude:point.lon,address_verified:true}:input;
+  }
+  async function pendingOrderPoint(user,id){
+    const order=await db.transaction(tx=>one(tx,`SELECT o.id,o.version,o.address FROM orders o
+      JOIN customers c ON c.id=o.customer_id WHERE o.id=$1 AND c.team_id=$2
+      AND o.latitude IS NULL AND o.status IN ('pending','assigned')`,[id,user.team_id]));
+    const point=await buildingFor(order?.address);
+    return point?{...order,...point}:null;
+  }
+  async function setOrderPoint(tx,point){
+    if(point)await tx.query(`UPDATE orders SET latitude=$3,longitude=$4,address_verified=true
+      WHERE id=$1 AND version=$2 AND latitude IS NULL`,[point.id,point.version,point.lat,point.lon]);
   }
   app.get('/api/places',async(req,res)=>{
     ensure(office.includes(req.user.role),denied,403);
@@ -336,22 +412,33 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
       [input.total_height_mm,input.extra_kg,limit,id]);
     await audit(tx,user,'vehicle.changed',id,input);return {ok:true};
   },{method:'patch'});
-  action('/orders',office,v.order,(tx,u,b)=>createOrder(tx,u,b,teamConfig(u),clock()));
-  action('/orders/:id/bring-forward',office,v.version,(tx,u,b,r)=>bringForward(tx,u,idOf(r),b,teamConfig(u),clock()));
-  action('/orders/:id/active-trip',office,v.version,(tx,u,b,r)=>moveIntoActiveTrip(tx,u,idOf(r),b,teamConfig(u),clock()));
+  action('/orders',office,v.order,(tx,u,b,r,point)=>createOrder(tx,u,withOrderPoint(b,point),teamConfig(u),clock()),
+    {prepare:prepareOrderPoint});
+  action('/driver-orders',drivers,v.order.refine(b=>!b.customer_id&&!b.auto_plan_today&&!b.can_deliver_today,
+    'Для заказа экспедитора укажите данные клиента и выбранную дату.'),
+  (tx,u,b,r,point)=>createOrder(tx,u,withOrderPoint({...b,address_verified:false},point),teamConfig(u),clock()),
+  {prepare:prepareOrderPoint});
+  action('/orders/:id/bring-forward',office,v.version,async(tx,u,b,r,point)=>{
+    await setOrderPoint(tx,point);
+    return bringForward(tx,u,idOf(r),b,teamConfig(u),clock());
+  },{prepare:(u,b,r)=>pendingOrderPoint(u,idOf(r))});
+  action('/orders/:id/active-trip',office,v.version,async(tx,u,b,r,point)=>{
+    await setOrderPoint(tx,point);
+    return moveIntoActiveTrip(tx,u,idOf(r),b,teamConfig(u),clock());
+  },{prepare:(u,b,r)=>pendingOrderPoint(u,idOf(r))});
   action('/trips/:id/stock-correction',office,v.stockCorrection,
     (tx,u,b,r)=>correctTripStock(tx,u,idOf(r),b),{repeat:true});
   action('/trips/:id/load-request',drivers,v.loadRequest,
     (tx,u,b,r)=>requestTripLoad(tx,u,idOf(r),b,teamConfig(u),clock()),{repeat:true});
   action('/trips/:id/load-decision',office,v.loadDecision,
     (tx,u,b,r)=>decideTripLoad(tx,u,idOf(r),b,teamConfig(u),clock()),{repeat:true});
-  action('/orders/:id',office,v.orderEdit,async(tx,u,b,r)=>{
+  action('/orders/:id',office,v.orderEdit,async(tx,u,b,r,point)=>{
     const settings=teamConfig(u),now=clock();
-    const result=await changeOrder(tx,u,idOf(r),b,'edit',settings,now);
+    const result=await changeOrder(tx,u,idOf(r),withOrderPoint(b,point),'edit',settings,now);
     if(!b.auto_plan_today||result.status!=='pending')return result;
     const same_day=await planToday(tx,u,result.id,settings,now,result.version);
     return {...result,same_day,...(same_day.assigned?{status:'assigned',version:same_day.version,changed:true}:{})};
-  },{method:'patch'});
+  },{method:'patch',prepare:prepareOrderPoint});
   action('/orders/:id/read-update',drivers,v.version,async(tx,u,b,r)=>{
     await tx.query('DELETE FROM driver_order_updates WHERE driver_id=$1 AND order_id=$2 AND team_id=$3 AND version=$4',
       [u.id,idOf(r),u.team_id,b.version]);
@@ -394,12 +481,17 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
       return suggestAssignments(tx,req.user,date,teamConfig(req.user),clock());
     }));
   });
-  action('/plan',office,v.plan,async(tx,user,input,req,forecast)=>{
+  action('/plan',office,v.plan,async(tx,user,input,req,{forecast,point})=>{
+    await setOrderPoint(tx,point);
     const team=teamConfig(user);
     const routing=forecast&&forecastRouting(forecast,team);
     const result=await allocate(tx,user,input,routing?.settings??team,clock());
     return {...result,...(routing?.summary()??{traffic_source:'estimate'})};
-  },{prepare:(user,input)=>prepareTrafficForecast(db,user,input,config,clock(),matrixFetch)});
+  },{prepare:async(user,input)=>{
+    const [forecast,point]=await Promise.all([prepareTrafficForecast(db,user,input,config,clock(),matrixFetch),
+      input.order_id?pendingOrderPoint(user,input.order_id):null]);
+    return {forecast,point};
+  }});
   action('/shifts/:id/confirm',drivers,z.object({has_loader:z.boolean().optional()}),async(tx,u,b,r)=>{
     const settings=teamConfig(u),now=clock(),id=idOf(r);
     const value=await confirmShift(tx,u,id,settings,now,b);
@@ -412,6 +504,8 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
     await refreshShiftPlan(tx,shiftId,settings,now,false,true);
     return {ok:true};
   },{repeat:true});
+  action('/trips/start-unassigned',drivers,v.start.extend({has_loader:z.boolean().optional()}),
+    (tx,u,b)=>startUnassignedTrip(tx,u,b,teamConfig(u),clock()),{repeat:true});
   action('/orders/:id/arrive',drivers,v.version,(tx,u,b,r)=>arrive(tx,u,idOf(r),b,clock()),{repeat:true});
   action('/orders/:id/deliver',drivers,v.complete,(tx,u,b,r)=>deliver(tx,u,idOf(r),b),{repeat:true});
   action('/orders/:id/fail',drivers,v.failure,(tx,u,b,r)=>failDelivery(tx,u,idOf(r),b),{repeat:true});

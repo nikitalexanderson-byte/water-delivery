@@ -192,15 +192,17 @@ private fun DriverWorkspace(model: DriverModel) {
     val route = day?.trips?.firstOrNull { availableDate && it.status != "returned" }
     val upcoming = day?.stops.orEmpty().filter { !it.onSite && it.status == "assigned" }
     val routeStops = upcoming.filter { it.tripId == route?.id }
-    val recommendationTrip = route?.takeIf { routeStops.isNotEmpty() }
+    val recommendationTrip = route?.takeIf { routeStops.isNotEmpty() || it.status == "active" }
     val routeVersions = upcoming.map { it.id to it.version }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var mapFix by remember(recommendationTrip?.id, tab) { mutableStateOf<DeviceFix?>(null) }
+    val hasMapFix = mapFix.routePosition() != null
     var recommendationRefresh by remember { mutableIntStateOf(0) }
     var recommendation by remember(recommendationTrip?.id, recommendationTrip?.stockRevision, routeVersions, recommendationRefresh) {
         mutableStateOf<NextDelivery?>(null)
     }
     LaunchedEffect(recommendationTrip?.id, recommendationTrip?.stockRevision, routeVersions, recommendationRefresh,
-        model.offline, tab, lifecycle) {
+        model.offline, tab, lifecycle, hasMapFix) {
         val tripId = recommendationTrip?.id ?: return@LaunchedEffect
         if (tab != Tab.Shift && tab != Tab.Route) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -208,7 +210,7 @@ private fun DriverWorkspace(model: DriverModel) {
                 if (!model.busy || recommendation == null) {
                     recommendation = if (model.offline) NextDelivery(reason = "Для расчёта нужна связь с сервером.")
                     else try {
-                        model.nextDelivery(tripId)
+                        model.nextDelivery(tripId, mapFix.routePosition(), tab == Tab.Route)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -216,7 +218,7 @@ private fun DriverWorkspace(model: DriverModel) {
                     }
                 }
                 if (recommendationTrip.status != "active" || model.offline) break
-                delay(60_000)
+                delay(if (tab == Tab.Route) 15_000 else 60_000)
             } while (true)
         }
     }
@@ -251,14 +253,15 @@ private fun DriverWorkspace(model: DriverModel) {
         model.dismissMessage()
     }
     fun applyFirstStop(stop: Stop) {
-        model.write("trips/${stop.tripId}/route-order", json("order_id" to stop.id, "version" to stop.version),
+        val input = json("order_id" to stop.id, "version" to stop.version).put("position", mapFix.routePosition())
+        model.write("trips/${stop.tripId}/route-order", input,
             "Маршрут перестроен") {
             form = ""
             recommendationRefresh++
         }
     }
     val routeRecommendation: @Composable (Int) -> Unit = { tripId ->
-        if (recommendationTrip?.id == tripId)
+        if (recommendationTrip?.id == tripId && routeStops.isNotEmpty())
             NextDeliveryCard(routeStops, recommendationTrip.status == "active", recommendation, locked,
                 { recommendationRefresh++ }, { open("first-stop", tripId) }, ::applyFirstStop) { detail = it }
     }
@@ -273,7 +276,7 @@ private fun DriverWorkspace(model: DriverModel) {
             "point" -> detail = task.id
             "preview" -> tab = Tab.Route
             "report" -> tab = Tab.Stock
-            "start",
+            "start", "start-unassigned",
             "pump-sale",
             "return",
             "settle" -> open(task.kind, task.id)
@@ -304,31 +307,8 @@ private fun DriverWorkspace(model: DriverModel) {
                     Wordmark()
                     Spacer(Modifier.weight(1f))
                     if (tab != Tab.Account) {
-                        var choose by remember { mutableStateOf(false) }
-                        Box {
-                            TextButton(
-                                onClick = { choose = true },
-                                enabled =
-                                    !model.busy && model.pending == null && model.today.isNotBlank(),
-                            ) {
-                                Symbol(Mark.Calendar, size = 17)
-                                Spacer(Modifier.width(6.dp))
-                                Text(displayDay(model.date).ifBlank { "Дата" })
-                                Symbol(Mark.Down, size = 15)
-                            }
-                            DropdownMenu(expanded = choose, onDismissRequest = { choose = false }) {
-                                listOf("Сегодня" to model.today, "Завтра" to model.tomorrow)
-                                    .forEach { (title, date) ->
-                                        DropdownMenuItem(
-                                            text = { Text("$title · ${displayDay(date)}") },
-                                            onClick = {
-                                                choose = false
-                                                model.refresh(date)
-                                            },
-                                        )
-                                    }
-                            }
-                        }
+                        OrderDateButton(model.date, !model.busy && model.pending == null && model.today.isNotBlank(),
+                            displayDay(model.date).ifBlank { "Дата" }, model::refresh)
                         IconButton(onClick = { model.refresh() }, enabled = !model.busy) {
                             Symbol(Mark.Refresh, "Обновить смену")
                         }
@@ -425,12 +405,16 @@ private fun DriverWorkspace(model: DriverModel) {
                             model.write("orders/${stop.id}/arrive", json("version" to stop.version), "Прибытие отмечено.")
                         }
                         tab == Tab.Account -> AccountView(model) { open("password", 0) }
-                        tab == Tab.Orders -> OrdersView(day) { detail = it }
+                        tab == Tab.Orders -> {
+                            Action("Новый заказ", !locked && day?.products?.isNotEmpty() == true) { open("driver-order", 0) }
+                            OrdersView(day) { detail = it }
+                        }
                         tab == Tab.Shift -> ShiftView(model, day, next, locked, ::runNext) {
                             recommendationTrip?.let { routeRecommendation(it.id) }
                         }
                         tab == Tab.Route -> RouteView(day, next, model.mapBase, model.roads, today, locked,
-                            run = ::runNext, recommendation = routeRecommendation) { detail = it }
+                            run = ::runNext, recommendation = routeRecommendation, preview = recommendation,
+                            onLocation = { mapFix = it }, refreshRoute = { recommendationRefresh++ }) { detail = it }
                         else -> InventoryView(day, today, locked) { open("new_sale", it) }
                     }
                     Spacer(Modifier.height(2.dp))
@@ -444,6 +428,7 @@ private fun DriverWorkspace(model: DriverModel) {
         if (form == "settle") tab = Tab.Stock
         if (form == "deliver") afterDelivery(objectId)
         if (form == "fail" && tab != Tab.Orders) tab = Tab.Shift
+        if (form == "start-unassigned") tab = Tab.Shift
         form = ""
     }
     val serverError = model.message.takeIf { model.failed }.orEmpty()
@@ -471,6 +456,9 @@ private fun DriverWorkspace(model: DriverModel) {
             }
         }
         "password" -> PasswordDialog(dismiss, !model.busy, serverError, model::changePassword)
+        "driver-order" -> DriverOrderForm(model.date, day?.products.orEmpty(), !locked, serverError, dismiss) { body ->
+            model.write("driver-orders", body, "Заказ добавлен в очередь", saved)
+        }
         "first-stop" -> FirstStopDialog(upcoming.filter { it.tripId == objectId }, !locked, serverError, dismiss, ::applyFirstStop)
         "pump-sale" -> PumpSaleDialog(day?.pumpPrice, dismiss, !locked, serverError) { body ->
             model.write("trips/$objectId/pump-sale", body, "Продажа помпы записана в смену", saved)

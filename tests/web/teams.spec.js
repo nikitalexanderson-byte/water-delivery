@@ -50,7 +50,7 @@ test('администратор выдаёт коды на три рабочи�
     await input.fill(' '+code.toUpperCase()+' ');
     await worker.getByRole('button',{name:'Зарегистрироваться'}).click();
     await expect(worker.getByRole('heading',{name:'Мои заказы'})).toBeVisible();
-    await expect(worker.getByRole('button',{name:'Новый заказ'})).toHaveCount(0);
+    await expect(worker.getByRole('button',{name:'Новый заказ'})).toBeVisible();
     await expect(worker.getByRole('button',{name:'Карта рейсов'})).toBeVisible();
     const another=await mobile.newPage();
     await registrationForm(another,'Другой экспедитор','Экспедитор');

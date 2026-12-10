@@ -56,7 +56,8 @@ export function createPlaceSearch(settings, { fetchImpl = fetch, now = Date.now 
         throw new PlaceSearchError(429, 'Сервис адресов временно ограничил частоту поиска. Повторите позже.', pause);
       }
       if (!response.ok) throw new Error('upstream');
-      return results(await response.json());
+      const data=await response.json();
+      return {places:results(data),features:data.features};
     } catch (error) {
       if (error instanceof PlaceSearchError) throw error;
       if (signal.aborted) throw new PlaceSearchError(504, 'Поиск адреса занял слишком много времени. Повторите запрос или поставьте точку вручную.');
@@ -64,25 +65,56 @@ export function createPlaceSearch(settings, { fetchImpl = fetch, now = Date.now 
     }
   }
 
-  return async function search(text) {
+  async function search(text) {
     if (!settings.enabled) throw new PlaceSearchError(503, 'Поиск адресов отключён. Укажите точку на карте вручную.');
     const query = text.trim().replace(/\s+/g,' ');
     const key = query.toLowerCase();
     const timestamp = now();
     const hit = cache.get(key);
-    if (hit && hit.until > timestamp) return hit.places;
+    if (hit && hit.until > timestamp) return hit.result;
     if (pending.has(key)) return pending.get(key);
     if (timestamp < nextRequest) {
       throw new PlaceSearchError(429, 'Слишком частые запросы адреса. Повторите чуть позже.', Math.ceil((nextRequest - timestamp) / 1000));
     }
     nextRequest = timestamp + settings.minIntervalMs;
-    const request = lookup(query).then(places => {
+    const request = lookup(query).then(result => {
       cache.delete(key);
       if (cache.size >= cacheLimit) cache.delete(cache.keys().next().value);
-      cache.set(key, { places, until: now() + cacheTtl });
-      return places;
+      cache.set(key, { result, until: now() + cacheTtl });
+      return result;
     }).finally(() => pending.delete(key));
     pending.set(key, request);
     return request;
   };
+  const suggestions=async text=>(await search(text)).places;
+  suggestions.building=async address=>{
+    const input=addressTokens(address);
+    if(!input.some(token=>/^\d/u.test(token)))return null;
+    const {features}=await search(address);
+    const matches=new Map();
+    for(const feature of features){
+      const place=feature?.properties;
+      const city=place?.city||place?.town||place?.village||place?.locality||place?.district;
+      if(!city||!place.street||!place.housenumber)continue;
+      const [point]=results({features:[feature]});
+      if(!point)continue;
+      const words=new Set(input);
+      const house=addressTokens(place.housenumber);
+      const street=addressTokens(place.street);
+      const lastStreetWord=input.lastIndexOf(street.at(-1));
+      const buildingInput=input.slice(lastStreetWord+1);
+      if(house.join(' ')!==buildingInput.join(' ')||
+          !addressTokens(`${city} ${place.street}`).every(token=>words.has(token)))continue;
+      const key=JSON.stringify([Number(point.lat.toFixed(5)),Number(point.lon.toFixed(5))]);
+      matches.set(key,{lat:point.lat,lon:point.lon});
+    }
+    return matches.size===1?[...matches.values()][0]:null;
+  };
+  return suggestions;
+}
+
+function addressTokens(value){
+  const qualifiers=new Set(['г','город','ул','улица','д','дом','обл','область','корп','корпус','к','стр','строение','с']);
+  return (value.toLowerCase().replaceAll('ё','е').replace(/(?<=\d)\s*(?:корп(?:ус)?\.?|стр(?:оение)?\.?|[кс])\s*(?=\d)/gu,' ')
+    .match(/[\p{L}\p{N}]+/gu)??[]).filter(token=>!qualifiers.has(token));
 }

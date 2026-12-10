@@ -16,5 +16,6 @@ button[aria-pressed=true]{background:var(--selected);color:var(--on-selected)}bu
 @media(max-width:560px){#toolbar{padding:4px}button{font-size:13px;min-height:46px;padding:8px}.leaflet-touch .leaflet-bar a{width:42px;height:42px;line-height:42px}}
 .tracking-pin{display:grid;place-items:center;border:2px solid #fff;border-radius:50%;background:#145ead;color:#fff;box-shadow:0 1px 5px #12263e80}
 .tracking-pin.stale{background:#5e6b78}
+.stop-icon.next-stop{outline:3px solid #1674d6;outline-offset:2px}
 .tracking-arrow{width:16px;height:18px;background:currentColor;clip-path:polygon(50% 0,98% 95%,50% 75%,2% 95%)}
 .tracking-dot{width:9px;height:9px;background:currentColor;border-radius:50%}
