@@ -38,3 +38,12 @@ export const shiftStates = { pending:'Ожидает выхода', confirmed:'�
 export const tripStates = { planned:'Запланирован', active:'В пути', returned:'На базе' };
 export const roleNames = { operator:'Оператор', manager:'Администратор', driver:'Экспедитор', receiver:'Приёмщик' };
 export const staffRoles = ['driver','operator','receiver'];
+export function deliveryDay(date){
+  return new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(date));
+}
+
+export function originalDeliveryText(original){
+  const window=original.window_start==null?'окно уточнит оператор':
+    minuteText(original.window_start)+'–'+minuteText(original.window_end);
+  return deliveryDay(original.date)+' · '+window;
+}

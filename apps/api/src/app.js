@@ -10,7 +10,7 @@ import {orderArchive,orderCalendar} from './order-calendar.js';
 import {findCustomers,readCustomerHistory} from './customers.js';
 import {createPlaceSearch,PlaceSearchError} from './places.js';
 import {createRoadRouter,exampleStops,tripStops} from './road-routes.js';
-import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,refreshShiftPlan,suggestAssignments,decideTripLoad} from './orders.js';
+import {createOrder,allocate,changeOrder,bringForward,planToday,moveIntoActiveTrip,keepOriginalDelivery,refreshShiftPlan,suggestAssignments,decideTripLoad} from './orders.js';
 import {prepareDriverRoute,applyDriverRoute} from './driver-route.js';
 import {ownTrip,confirmShift,startTrip,startUnassignedTrip,correctTripStock,requestTripLoad,arrive,deliver,returnTrip,sellPump,settle} from './execution.js';
 import {reportCsv} from './csv.js';
@@ -513,6 +513,8 @@ export function createApp({db,config:settings,clock=()=>new Date(),placeFetch=fe
   action('/orders/:id/arrive',drivers,v.version,(tx,u,b,r)=>arrive(tx,u,idOf(r),b,clock()),{repeat:true});
   action('/orders/:id/deliver',drivers,v.complete,(tx,u,b,r)=>deliver(tx,u,idOf(r),b),{repeat:true});
   action('/orders/:id/fail',drivers,v.failure,(tx,u,b,r)=>failDelivery(tx,u,idOf(r),b),{repeat:true});
+  action('/orders/:id/keep-original-delivery',drivers,v.version,
+    (tx,u,b,r)=>keepOriginalDelivery(tx,u,idOf(r),b,teamConfig(u),clock()),{repeat:true});
   action('/trips/:id/sale',drivers,v.sale,(tx,u,b,r)=>onSiteSale(tx,u,idOf(r),b,config),{repeat:true});
   action('/trips/:id/pump-sale',drivers,v.pumpSale,(tx,u,b,r)=>sellPump(tx,u,idOf(r),b),{repeat:true});
   action('/trips/:id/return',drivers,v.returned,async(tx,u,b,r)=>{

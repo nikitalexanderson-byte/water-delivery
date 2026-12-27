@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Dialog, Empty, Field, Icon, money, SearchField } from './ui';
-import { minuteText, orderStates, shiftStates, toMinutes } from './api';
+import { minuteText, orderStates, originalDeliveryText, shiftStates, toMinutes } from './api';
 import {Basket,initialBasket} from './Basket';
 import {CustomerPicker} from './CustomerPicker';
 import {AddressMap} from './AddressMap';
@@ -260,7 +260,9 @@ export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, sen
     }catch(err){setError(err.message);}finally{setBusy(false);}
   }
   const items=o.items?.length?o.items:[{name:'Вода',water:o.water,water_price:o.water_price}];
-  const rows=[['Клиент',o.name],['Телефон',o.phone],['Адрес',o.address],['Принимают',minuteText(o.window_start)+'–'+minuteText(o.window_end)],
+  const rows=[['Клиент',o.name],['Телефон',o.phone],['Адрес',o.address],
+    [o.original_delivery?'Окно досрочной доставки':'Принимают',minuteText(o.window_start)+'–'+minuteText(o.window_end)],
+    ['Плановая доставка',o.original_delivery&&originalDeliveryText(o.original_delivery)],
     ...items.map(i=>[i.name,<span className="measure">{i.water} × {money(i.water_price)} = {money(i.water*i.water_price)}</span>]),
     ['Новая тара',<span className="measure">{o.new_shells} × {money(o.shell_price)}</span>],['Итого',<strong className="measure">{money(o.total)}</strong>],['Оплата',o.payment_method==='bank'?'Безналичный расчёт · '+o.company:'Наличные'],['Адрес проверен',o.address_verified?'Да':'Требует проверки'],['Экспедитор',shift?.driver_name],['Рейс',trip?.number],['Этаж',o.floor],['КПП',o.checkpoint?'Нужен пропуск':null],['Высота въезда',o.height_limit_mm?o.height_limit_mm/1000+' м':null],['Инструкции',o.note],['Причина в очереди',o.reason]];
   rows.push(['Источник',o.origin==='on_site'?'Продажа у клиента':null],['Причина срыва',o.failure_reason]);
@@ -271,7 +273,7 @@ export function OrderDetail({ order, trip, shift, shifts, canPlan, editable, sen
   rows.push(['Дополнительный телефон',o.alt_phone],['Парковка',o.parking_minutes?o.parking_minutes+' мин':null],['Тележка',o.has_cart?'Есть':null],
     ['Согласован досрочный приезд',o.can_deliver_today?o.early_delivery_date:null],['Подъезд',o.entrance],['Квартира или офис',o.unit],
     ['Домофон и код',o.intercom],['Как войти или подъехать',o.access_instructions],['Платный въезд',o.paid_entry?'Да':null]);
-  if(o.early_window_start!=null)rows.push(['Окно досрочного приёма',minuteText(o.early_window_start)+'–'+minuteText(o.early_window_end)]);
+  if(o.early_window_start!=null&&!o.original_delivery)rows.push(['Окно досрочного приёма',minuteText(o.early_window_start)+'–'+minuteText(o.early_window_end)]);
   if(o.latitude!=null&&o.longitude!=null)rows.push(['Координаты',[o.latitude,o.longitude].join(', ')]);
   const canChange=editable&&['pending','assigned'].includes(o.status)&&(!trip||trip.status==='planned');
   const canEdit=canChange||(editable&&o.status==='assigned'&&trip?.status==='active');

@@ -1,6 +1,6 @@
 import React, {useEffect,useMemo,useRef,useState} from 'react';
 import {money,Dialog,Empty,Field} from './ui';
-import {minuteText,shiftStates,toMinutes,tripStates} from './api';
+import {deliveryDay,minuteText,originalDeliveryText,shiftStates,toMinutes,tripStates} from './api';
 import {Status} from './Orders';
 import {customerSaleTotal,CustomerSaleTotal,MallWaterSales,TripSales} from './TripSales';
 import {StopNavigation} from './StopNavigation';
@@ -9,6 +9,7 @@ const operations = {
   confirm:'Подтвердить выход', start:'Начать рейс', arrive:'Прибыл',
   'start-unassigned':'Начать рейс без заказов',
   deliver:'Подтвердить доставку', fail:'Проблема с доставкой',
+  'keep-original-delivery':'Оставить на плановую дату',
   return:'Отметить возврат', settle:'Сдать тару и деньги', sale:'Продажа на месте',
 };
 const amounts = [
@@ -34,7 +35,8 @@ function operationInput(kind,target,form,products,shift) {
     case 'confirm': return {has_loader:form.has('loader')};
     case 'start': return {actual_start:toMinutes(form.get('time')),items,water};
     case 'start-unassigned': return {actual_start:toMinutes(form.get('time')),items,water,has_loader:form.has('loader')};
-    case 'arrive': return {version:target.version};
+    case 'arrive':
+    case 'keep-original-delivery': return {version:target.version};
     case 'deliver': return {version:target.version,items,new_shells:count('new_shells'),empty:count('empty'),paid:form.get('paid')==='yes'};
     case 'fail': return {version:target.version,reason:String(form.get('reason')).trim()};
     case 'return': return {actual_return:toMinutes(form.get('time'))};
@@ -84,7 +86,7 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
   const review=kind==='start'?target.load_review:null;
   const now = new Intl.DateTimeFormat('ru-RU',{timeZone:config.timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
   const label = receiver?'Принять смену':kind==='return'?'Зафиксировать возврат':operations[kind];
-  const stop = ['arrive','deliver','fail'].includes(kind);
+  const stop = ['arrive','deliver','fail','keep-original-delivery'].includes(kind);
   return <Dialog title={receiver?'Принять смену · '+shift.driver_name:operations[kind]+(stop?' · заказ №'+target.id:'')} close={close}>
     <form onSubmit={e=>{
       e.preventDefault();
@@ -95,6 +97,9 @@ function OperationForm({kind,target,shift,trips,config,products,busy,error,close
     }}>
       <div className="form-body"><div className="form-grid">
         {stop&&<p className="wide sub">{target.address}</p>}
+        {kind==='keep-original-delivery'&&<p className="wide sub">
+          Заказ уйдёт из текущего рейса и появится в очереди оператора на {originalDeliveryText(target.original_delivery)}.
+        </p>}
         {(kind==='confirm'||(standalone&&(!shift||shift.status==='pending')))&&
           <label className="check wide"><input type="checkbox" name="loader" defaultChecked={shift?.has_loader}/>С грузчиком</label>}
         {(loading||kind==='return')&&<Field label={loading?'Фактическое время выезда':'Фактическое время возврата'} wide>
@@ -389,7 +394,8 @@ export function DriverOperations({action,day,config,send,reload,onClose,onSaved,
       pending.current = null;
       onSaved(receiver?'Смена принята.':kind==='load-request'?'Запрос на изменение загрузки отправлен оператору.':
         kind==='arrive'?'Прибытие отмечено.':kind==='sale'?'Продажа записана. Остатки и оплата учтены в смене.':
-        kind==='pump-sale'?'Продажа помпы записана в смену.':'Сохранено.');
+        kind==='pump-sale'?'Продажа помпы записана в смену.':
+        kind==='keep-original-delivery'?'Заказ оставлен на '+deliveryDay(target.original_delivery.date)+'.':'Сохранено.');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -407,17 +413,21 @@ export function DriverOperations({action,day,config,send,reload,onClose,onSaved,
 }
 
 export function DriverStopActions({order,trip,products,today,open}) {
-  if(!today||trip?.status!=='active'||order.origin==='on_site')return null;
-  const work=order.status==='assigned';
-  const sell=['assigned','delivered'].includes(order.status)&&
+  if(!today||!trip||order.origin==='on_site')return null;
+  const active=trip.status==='active';
+  const original=order.original_delivery;
+  const keep=order.status==='assigned'&&['planned','active'].includes(trip.status)&&original?.window_start!=null&&original.window_end!=null;
+  const work=active&&order.status==='assigned';
+  const sell=active&&['assigned','delivered'].includes(order.status)&&
     (saleOptions(trip,products).length>0||(trip.stock_revision!=null&&products.some(product=>product.active)));
-  if(!work&&!sell)return null;
+  if(!work&&!sell&&!keep)return null;
   return <div className="actions">
     {work&&<>
       {!order.arrived_at&&<button onClick={()=>open('arrive',order)}>Прибыл</button>}
       <button className="primary" onClick={()=>open('deliver',order)}>Подтвердить доставку</button>
       <button onClick={()=>open('fail',order)}>Проблема с доставкой</button>
     </>}
+    {keep&&<button onClick={()=>open('keep-original-delivery',order)}>Оставить на {deliveryDay(original.date)}</button>}
     {sell&&<button onClick={()=>open('sale',trip,order)}>Продажа этому клиенту</button>}
   </div>;
 }
@@ -556,7 +566,8 @@ export function DriverShift({day,date,config,get,send,reload,onOpen,onMap,open})
         <span className="pill assigned">{tripStates[trip.status]}</span></header>
         <ol className="driver-stops">{stops.map(order=><li key={order.id}><div className="driver-stop-head">
           <div><button className="link-button" onClick={()=>onOpen(order.id)}>Заказ №{order.id} · {order.address}</button>
-          <p className="sub">Окно доставки {minuteText(order.window_start)}–{minuteText(order.window_end)} · {order.water} бут. · {money(order.total)} · {order.payment_method==='cash'?'наличные':'безнал'}</p>
+          <p className="sub">{order.original_delivery?'Окно досрочной доставки':'Окно доставки'} {minuteText(order.window_start)}–{minuteText(order.window_end)} · {order.water} бут. · {money(order.total)} · {order.payment_method==='cash'?'наличные':'безнал'}</p>
+          {order.original_delivery&&<p className="sub">Плановая доставка {originalDeliveryText(order.original_delivery)}</p>}
           <CustomerSaleTotal trip={trip} orderId={order.id}/></div>
           <Status status={order.status}/></div>
           {next?.id===order.id&&<p className="sub">Следующая по плану · расчётное прибытие {minuteText(order.eta)}</p>}

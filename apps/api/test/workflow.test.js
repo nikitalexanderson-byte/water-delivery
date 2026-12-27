@@ -328,6 +328,53 @@ test('Досрочная доставка действует только в д�
     assert.equal((await http('POST','/orders/'+other.id+'/bring-forward','dispatcher',{version:1})).status,409);
   }finally{now=initial;}
 });
+test('Экспедитор видит оба окна и может доставить досрочно или вернуть заказ на плановую дату',async()=>{
+  const initial=now;
+  now=new Date(localTime('12:00').getTime()+96*86400000);
+  const {today:date,tomorrow:due}=calendar(config,now);
+  try{
+    const {vehicles}=await success(http('GET','/resources','dispatcher'));
+    const shift=await post('dispatcher','/shifts',{date,driver_id:accounts.driver1.user.id,
+      vehicle_id:vehicles[0].id,start_min:720,end_min:1200});
+    await post('driver1',`/shifts/${shift.id}/confirm`,{});
+    const fields={...details(due),window_start:930,window_end:1100,water:1,new_shells:0};
+    const early={can_deliver_today:true,auto_plan_today:true,early_window_start:730,early_window_end:900};
+    const regular=await post('operator','/orders',fields);
+    const first=await post('operator','/orders',{...fields,...early});
+    const second=await post('operator','/orders',{...fields,...early});
+    assert.equal(first.same_day.assigned,1);
+    assert.equal(second.same_day.assigned,1);
+    const before=await day('driver1',date);
+    const trip=before.trips[0];
+    assert.ok(!before.orders.some(o=>o.id===regular.id));
+    const moved=before.orders.find(o=>o.id===first.id);
+    assert.deepEqual([moved.window_start,moved.window_end,moved.original_delivery],
+      [730,900,{date:due,window_start:930,window_end:1100}]);
+
+    await post('driver1',`/trips/${trip.id}/start`,{actual_start:720,water:2});
+    await post('driver1',`/orders/${moved.id}/deliver`,{version:moved.version,empty:1,paid:true});
+    const snapshot=await day('driver1',date);
+    const remaining=snapshot.orders.find(o=>o.id===second.id);
+    const endpoint=`/orders/${remaining.id}/keep-original-delivery`;
+    const key=randomUUID();
+    assert.equal((await http('POST',endpoint,'driver2',{version:remaining.version},randomUUID())).status,404);
+    assert.equal((await http('POST',endpoint,'driver1',{version:remaining.version-1},randomUUID())).status,409);
+    const keep=()=>success(http('POST',endpoint,'driver1',{version:remaining.version},key));
+    assert.deepEqual(await keep(),{ok:true,date:due});
+    assert.deepEqual(await keep(),{ok:true,date:due});
+    const current=await day('driver1',date);
+    assert.equal(current.orders.find(o=>o.id===first.id).status,'delivered');
+    assert.ok(!current.orders.some(o=>o.id===remaining.id));
+    assert.equal(current.trips[0].water_left,1);
+    const tomorrow=await day('dispatcher',due);
+    const restored=tomorrow.orders.find(o=>o.id===second.id);
+    assert.deepEqual([restored.status,restored.window_start,restored.window_end,restored.trip_id,restored.can_deliver_today],
+      ['pending',930,1100,null,false]);
+    assert.equal(tomorrow.orders.find(o=>o.id===regular.id).original_delivery,null);
+    assert.ok(!tomorrow.orders.some(o=>o.id===first.id));
+  }finally{now=initial;}
+});
+
 test('Срочный заказ использует фактический запас, переносится во второй рейс или другому водителю по окнам',async()=>{
   const initial=now;
   now=new Date(localTime('12:00').getTime()+86*86400000);

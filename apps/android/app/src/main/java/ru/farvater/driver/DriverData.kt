@@ -34,6 +34,11 @@ internal fun saleOptions(products: List<Product>, stock: List<StockItem>, reserv
     }
 }
 
+internal data class OriginalDelivery(val date: String, val start: Int?, val end: Int?) {
+    val window: String? get() = if (start != null && end != null) "${clock(start)}–${clock(end)}" else null
+    val label: String get() = "Плановая доставка ${displayDay(date)} · ${window ?: "окно уточнит оператор"}"
+}
+
 internal data class Stop(
     val id: Int, val tripId: Int, val position: Int, val version: Int,
     val name: String, val address: String, val phone: String, val note: String,
@@ -46,6 +51,7 @@ internal data class Stop(
     val latitude: Double? = null, val longitude: Double? = null, val sourceOrderId: Int? = null,
     val arrived: Boolean = false, val heightLimitMm: Int = 0, val parkingMinutes: Int = 0, val hasCart: Boolean = false,
     val deliveryPlan: List<OrderItem> = emptyList(),
+    val originalDelivery: OriginalDelivery? = null,
 ) {
     val shortBrands: Set<Int> get() {
         val issued = items.associate { it.productId to it.water }
@@ -160,7 +166,12 @@ internal data class Day(val shift: Shift?, val trips: List<Trip>, val stops: Lis
                     it.optInt("source_order_id").takeIf { id -> id > 0 },
                     arrived = !it.isNull("arrived_at"), heightLimitMm = it.optInt("height_limit_mm"),
                     parkingMinutes = it.optInt("parking_minutes"), hasCart = it.optBoolean("has_cart"),
-                    deliveryPlan = it.optJSONObject("delivery_plan")?.optJSONArray("items")?.mapObjects(OrderItem::parse).orEmpty())
+                    deliveryPlan = it.optJSONObject("delivery_plan")?.optJSONArray("items")?.mapObjects(OrderItem::parse).orEmpty(),
+                    originalDelivery = it.optJSONObject("original_delivery")?.let { original ->
+                        OriginalDelivery(original.getString("date"),
+                            original.optInt("window_start").takeUnless { original.isNull("window_start") },
+                            original.optInt("window_end").takeUnless { original.isNull("window_end") })
+                    })
             }.sortedBy { it.position }
             val report = data.getJSONArray("reports").optJSONObject(0)?.let {
                 Report(it.getBoolean("matched"), Counts.parse(it.getJSONObject("expected")),

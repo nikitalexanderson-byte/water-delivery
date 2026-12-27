@@ -265,8 +265,12 @@ internal fun PointRow(point: Stop, next: Boolean, journal: Boolean = false, sele
                     color = if (next) colors.onSecondaryContainer else colors.onSurfaceVariant,
                 )
                 Text(point.address, fontWeight = FontWeight.SemiBold)
-                if (!point.onSite && point.status == "assigned")
-                    Text("Окно доставки ${clock(point.start)}–${clock(point.end)}", fontWeight = FontWeight.Medium)
+                if (!point.onSite && point.status == "assigned") {
+                    val window = "${clock(point.start)}–${clock(point.end)}"
+                    Text(if (point.originalDelivery == null) "Окно доставки $window" else "Досрочно $window",
+                        fontWeight = FontWeight.Medium)
+                    point.originalDelivery?.let { Text(it.label, style = MaterialTheme.typography.bodyMedium) }
+                }
                 Text(
                     if (point.onSite) "${point.name} · ${point.water} бут. · ${money(point.total)}"
                     else "${point.name} · ${point.water} бут.",
@@ -284,6 +288,7 @@ internal fun PointView(
     day: Day,
     next: ShiftFocus?,
     activeStopTrip: Trip?,
+    today: Boolean,
     locked: Boolean,
     open: (String, Int) -> Unit,
     sellRemainder: (Int, Int) -> Unit,
@@ -301,8 +306,22 @@ internal fun PointView(
         )
     if (stop.onSite) Muted("Продажа на месте · №${stop.id}")
     Heading(stop.address, true)
-    if (!stop.onSite) Text("Окно доставки ${clock(stop.start)}–${clock(stop.end)}",
-        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    if (!stop.onSite) {
+        val window = "${clock(stop.start)}–${clock(stop.end)}"
+        val label = when {
+            stop.originalDelivery == null -> "Окно доставки"
+            stop.status == "delivered" -> "Доставлено досрочно · окно"
+            else -> "Окно досрочной доставки"
+        }
+        Text("$label $window", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        stop.originalDelivery?.let { original ->
+            Text(original.label, style = MaterialTheme.typography.bodyLarge)
+            if (today && original.window != null && stop.status == "assigned" && trip.status in listOf("planned", "active"))
+                TextButton(onClick = { open("keep-original-delivery", stop.id) }, enabled = !locked) {
+                    Text("Оставить на ${displayDay(original.date)}")
+                }
+        }
+    }
     if (stop.name.isNotBlank()) Muted(stop.name)
     if (activeStopTrip != null && stop.status == "delivered" && stop.shortBrands.isNotEmpty()) {
         val options = day.sales(trip)

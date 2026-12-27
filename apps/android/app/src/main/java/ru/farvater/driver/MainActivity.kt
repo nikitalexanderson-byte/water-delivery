@@ -366,7 +366,7 @@ private fun DriverWorkspace(model: DriverModel) {
                         Action("Проверить и повторить", true, Mark.Refresh) {
                             model.retry { path ->
                                 if (path.endsWith("/deliver")) afterDelivery(path.split('/')[1].toInt())
-                                else if (path.endsWith("/fail")) {
+                                else if (path.endsWith("/fail") || path.endsWith("/keep-original-delivery")) {
                                     if (tab != Tab.Orders) tab = Tab.Shift
                                     detail = 0
                                 }
@@ -398,7 +398,7 @@ private fun DriverWorkspace(model: DriverModel) {
                         }
                     }
                     when {
-                        stop != null -> PointView(stop, day, next, activeStopTrip, locked, ::open, { tripId, productId ->
+                        stop != null -> PointView(stop, day, next, activeStopTrip, today, locked, ::open, { tripId, productId ->
                             remainderProduct = productId
                             open("remainder_sale", tripId)
                         }) {
@@ -427,7 +427,7 @@ private fun DriverWorkspace(model: DriverModel) {
         detail = 0
         if (form == "settle") tab = Tab.Stock
         if (form == "deliver") afterDelivery(objectId)
-        if (form == "fail" && tab != Tab.Orders) tab = Tab.Shift
+        if (form in listOf("fail", "keep-original-delivery") && tab != Tab.Orders) tab = Tab.Shift
         if (form == "start-unassigned") tab = Tab.Shift
         form = ""
     }
@@ -460,6 +460,20 @@ private fun DriverWorkspace(model: DriverModel) {
             model.write("driver-orders", body, "Заказ добавлен в очередь", saved)
         }
         "first-stop" -> FirstStopDialog(upcoming.filter { it.tripId == objectId }, !locked, serverError, dismiss, ::applyFirstStop)
+        "keep-original-delivery" -> day?.stops?.find { it.id == objectId }?.let { point ->
+            point.originalDelivery?.let { original ->
+                val dateLabel = displayDay(original.date)
+                FormPage("Оставить заказ на $dateLabel", "Оставить на $dateLabel", dismiss,
+                    confirm = {
+                        model.write("orders/${point.id}/keep-original-delivery", json("version" to point.version),
+                            "Заказ оставлен на $dateLabel", saved)
+                    }, enabled = !locked && original.window != null, error = serverError) {
+                    Heading(point.address)
+                    Text(original.label)
+                    Muted("Заказ уйдёт из текущего рейса и появится в очереди оператора на $dateLabel.")
+                }
+            }
+        }
         "pump-sale" -> PumpSaleDialog(day?.pumpPrice, dismiss, !locked, serverError) { body ->
             model.write("trips/$objectId/pump-sale", body, "Продажа помпы записана в смену", saved)
         }

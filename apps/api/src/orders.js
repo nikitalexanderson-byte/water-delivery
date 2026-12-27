@@ -253,6 +253,7 @@ async function editOrder(tx,user,order,data,config,now){
   const fields={
     customer_id:data.customer_id,name:data.name??contact.name,phone:data.phone??contact.phone,
     address,address_verified:data.address_verified,date:data.date,
+    ...(data.date===order.date?{}:{original_delivery:null}),
     latitude:retainPoint?order.latitude:data.latitude??null,longitude:retainPoint?order.longitude:data.longitude??null,
     window_start:data.window_start,window_end:data.window_end,new_shells:data.new_shells,category:data.category,
     payment_method:data.payment_method,company:data.company,floor:data.floor??order.floor,lift:data.lift,checkpoint:data.checkpoint,
@@ -334,7 +335,7 @@ export async function changeOrder(tx,user,id,input,action,config,now){
   }else{
     const moved=action==='reschedule';
     await tx.query(`UPDATE orders SET date=$1,window_start=$2,window_end=$3,status=$4,trip_id=NULL,position=NULL,
-      eta=NULL,arrived_at=NULL,reason=NULL,version=version+1 WHERE id=$5`,
+      eta=NULL,arrived_at=NULL,reason=NULL,original_delivery=NULL,version=version+1 WHERE id=$5`,
       [moved?input.date:order.date,moved?input.window_start:order.window_start,moved?input.window_end:order.window_end,
       moved?'pending':'cancelled',id]);
     if(order.trip_id) await rebuildAfterRemoval(tx,order.shift_id,order.trip_id,config,now,inFlight);
@@ -372,7 +373,8 @@ export async function planToday(tx,user,id,config,now,version,{activeOnly=false}
     allowActive:true,smart:true,sameDay:true,activeOnly});
   const [picked]=result.suggestions;
   if(!picked)return {id,assigned:0,date:order.date,reason:result.unassigned[0]?.reason||'Подходящего рейса нет'};
-  if(moved)await tx.query('UPDATE orders SET date=$1,window_start=$2,window_end=$3 WHERE id=$4',[today,window_start,window_end,id]);
+  if(moved)await tx.query('UPDATE orders SET date=$1,window_start=$2,window_end=$3,original_delivery=$4 WHERE id=$5',
+    [today,window_start,window_end,{date:order.date,window_start:order.window_start,window_end:order.window_end},id]);
   await persistPlans(tx,day.trips,result.trips,config);
   const destination=day.shifts.find(s=>s.id===picked.shift_id);
   if(source){
@@ -397,4 +399,27 @@ export async function moveIntoActiveTrip(tx,user,id,input,config,now){
   const result=await planToday(tx,user,id,config,now,input.version,{activeOnly:true});
   ensure(result.assigned===1,result.reason);
   return result;
+}
+
+export async function keepOriginalDelivery(tx,user,id,input,config,now){
+  const order=await one(tx,`SELECT o.version,o.status,o.date::text AS date,o.original_delivery,
+    t.id AS trip_id,t.shift_id,t.status AS trip_status
+    FROM orders o JOIN customers c ON c.id=o.customer_id JOIN trips t ON t.id=o.trip_id
+    JOIN shifts s ON s.id=t.shift_id
+    WHERE o.id=$1 AND c.team_id=$2 AND s.driver_id=$3 AND o.origin='office'`,[id,user.team_id,user.id]);
+  ensure(order,'Заказ не найден',404);
+  ensure(input.version===order.version,'Заказ уже изменился. Обновите список');
+  const {today}=calendar(config,now);
+  const original=order.original_delivery;
+  ensure(order.status==='assigned'&&['planned','active'].includes(order.trip_status)&&order.date===today&&
+    original?.date>today&&original.window_start!=null&&original.window_end!=null,
+    'Заказ нельзя вернуть на исходную дату. Уточните окно доставки у оператора.');
+  await tx.query(`UPDATE orders SET date=$2,window_start=$3,window_end=$4,status='pending',
+    can_deliver_today=false,early_delivery_date=NULL,early_window_start=NULL,early_window_end=NULL,
+    original_delivery=NULL,trip_id=NULL,position=NULL,eta=NULL,arrived_at=NULL,reason=NULL,load_deferred=false,version=version+1
+    WHERE id=$1`,[id,original.date,original.window_start,original.window_end]);
+  await tx.query('DELETE FROM driver_order_updates WHERE driver_id=$1 AND order_id=$2',[user.id,id]);
+  await rebuildAfterRemoval(tx,order.shift_id,order.trip_id,config,now,order.trip_status==='active');
+  await audit(tx,user,'order.kept_original_delivery',id,{from:today,date:original.date});
+  return {ok:true,date:original.date};
 }
